@@ -98,6 +98,12 @@ PDF_TRANSVERSAL = PDF_ROOT / "Transversal"
 # Evidencias capturadas
 EVIDENCIAS_ROOT = DATA_ROOT / "Evidencias"
 
+# Buzon de videos largos: videos que NO se pueden adjuntar en Azure por tamano.
+# Estructura: Videos_Largos/HU{id}/{tc_id}/<video>. La herramienta los sube a
+# Drive (junto con el resto de la evidencia del TC) y publica el link como
+# comentario en el Discussion del Test Case en Azure.
+VIDEOS_LARGOS_ROOT = DATA_ROOT / "Videos_Largos"
+
 # ============================================================================
 # ARCHIVOS Y RUTAS ESPECÍFICAS
 # ============================================================================
@@ -155,7 +161,8 @@ def crear_directorios():
         PDF_AYN,
         PDF_RYC,
         PDF_TRANSVERSAL,
-        EVIDENCIAS_ROOT
+        EVIDENCIAS_ROOT,
+        VIDEOS_LARGOS_ROOT
     ]
 
     # Crear todos los directorios
@@ -182,6 +189,7 @@ FORMATO_OFICIAL_STR = str(FORMATO_OFICIAL)
 CERTIFICACIONES_ROOT_STR = str(CERTIFICACIONES_ROOT)
 PDF_ROOT_STR = str(PDF_ROOT)
 EVIDENCIAS_ROOT_STR = str(EVIDENCIAS_ROOT)
+VIDEOS_LARGOS_ROOT_STR = str(VIDEOS_LARGOS_ROOT)
 REPORTES_DIR_STR = str(REPORTES_DIR)
 LOG_CONVERSION_PDF_STR = str(LOG_CONVERSION_PDF)
 LOG_RENOMBRADO_STR = str(LOG_RENOMBRADO)

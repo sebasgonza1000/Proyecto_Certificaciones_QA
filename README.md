@@ -27,6 +27,11 @@ Con solo el ID de la HU, el comando ejecuta 8 pasos seguidos:
 > El motor es 100% API (Azure DevOps REST + Google Drive API). Ya **no** depende
 > del `data.csv` exportado a mano ni del scraping de la interfaz.
 
+> **Videos largos:** si dejaste videos en el buzon (ver seccion *Videos largos
+> que no caben en Azure*), entre los pasos 2 y 3 se fusionan al paquete de
+> evidencia y, tras subirlos a Drive, se publica su link como comentario en el
+> Discussion del Test Case.
+
 ---
 
 ## Requisitos
@@ -58,7 +63,7 @@ Copy-Item .env.example .env
 |----------|-------------|
 | `AZURE_DEVOPS_ORG` | Organizacion (ej: `Linktic`) |
 | `AZURE_DEVOPS_PROJECT` | Proyecto (ej: `368 - GAL`) |
-| `AZURE_DEVOPS_PAT` | Personal Access Token (scopes: Work Items=Read, Test Management=Read) |
+| `AZURE_DEVOPS_PAT` | Personal Access Token (scopes: Work Items=**Read & Write**, Test Management=Read). El *Write* solo se usa para comentar el link del video largo; si tu PAT es solo lectura, la certificacion termina igual pero ese comentario fallara con aviso. |
 | `DRIVE_QA_ROOT_FOLDER_ID` | ID de la carpeta raiz de QA en Drive (la de la URL `drive.google.com/drive/folders/<ID>`) |
 | `DRIVE_CREDENTIALS_FILE` | `credentials_drive.json` (OAuth client de Google Cloud) |
 | `DRIVE_TOKEN_FILE` | `token_drive.json` (se genera solo al autorizar) |
@@ -69,7 +74,9 @@ Copy-Item .env.example .env
 ### 2. Credenciales de Azure DevOps (PAT)
 
 1. Azure DevOps -> avatar -> **Personal Access Tokens** -> **New Token**.
-2. Scopes minimos: **Work Items (Read)** y **Test Management (Read)**.
+2. Scopes minimos: **Work Items (Read & Write)** y **Test Management (Read)**.
+   El permiso de escritura sobre Work Items es necesario para publicar el
+   comentario con el link del video largo en el Discussion del Test Case.
 3. Pega el token en `AZURE_DEVOPS_PAT` dentro del `.env`.
 4. Verifica: `py Modulos/Azure_API/probar_conexion.py 322237`
 
@@ -90,6 +97,39 @@ Copy-Item .env.example .env
 py certificar.py 322237          # ejecucion oficial
 py certificar.py 322237 --test   # modo prueba (carpetas/archivos con sufijo _TEST)
 ```
+
+---
+
+## Videos largos que no caben en Azure
+
+Azure DevOps rechaza adjuntar videos que superan el tamano permitido. Para esos
+casos hay un **buzon local**: dejas el video ahi y la herramienta lo sube a Drive
+con el resto de la evidencia y publica su enlace en el Test Case.
+
+**1. Deja el video en el buzon**, organizado por HU y por ID de Test Case:
+
+```
+EntregaCerts\Videos_Largos\HU{id_HU}\{id_TC}\<video>.mp4
+```
+
+Ejemplo: `EntregaCerts\Videos_Largos\HU322237\426327\demo_caso.mp4`
+
+> La carpeta `Videos_Largos` se crea sola. Para ver que hay en el buzon de una HU:
+> `py Modulos/Azure_API/videos_largos.py 322237`
+
+**2. Corre la certificacion normal** (`py certificar.py 322237`). La herramienta:
+
+- Copia el video al paquete de evidencia del TC y lo **sube a Google Drive**
+  (queda dentro del enlace "Ver evidencia" del Excel/PDF).
+- Publica un **comentario en el Discussion** del Test Case en Azure con el enlace
+  clickable al video en Drive.
+
+**Notas:**
+- Si dejas un video para un TC que **no** esta cerrado / no se certifica, se omite
+  con un aviso (no enlaza nada incorrecto).
+- El comentario en Azure es una **escritura** y requiere PAT con permiso *Work
+  Items (Read & Write)*. Si el PAT es de solo lectura, el resto de la
+  certificacion termina bien y solo ese paso muestra un aviso.
 
 ---
 
@@ -114,6 +154,7 @@ Proyecto_Certificaciones_QA/                                  <- codigo
 |   |   |-- azure_client.py               <- HU + Test Cases + attachments + comentarios
 |   |   |-- evidencias.py                 <- descarga de evidencias (EvidenceManager)
 |   |   |-- generar_certificacion.py      <- genera el Excel desde Azure
+|   |   |-- videos_largos.py              <- buzon de videos + comentario en Azure
 |   |   +-- probar_conexion.py            <- test del PAT
 |   |
 |   |-- Drive_API/
@@ -133,6 +174,7 @@ Proyecto_Certificaciones_QA/                                  <- codigo
 EntregaCerts/                             <- datos (carpeta hermana, externa)
 |-- Certificaciones/{AyN|RyC|Transversal}/Certificacion_QA_{HU}.xlsx + .pdf
 |-- Evidencias/Evidencias HU{HU}/{TC_id}/...
+|-- Videos_Largos/HU{HU}/{TC_id}/<video>   <- buzon de videos largos (entrada manual)
 +-- trazabilidad_certificaciones.jsonl
 ```
 
@@ -186,6 +228,8 @@ Mapeo de modulo (`Custom.ModuloBalu`) a carpeta de Drive:
 | Drive pide login de nuevo | Borra `token_drive.json` y vuelve a `drive_client.py login`. |
 | El PDF no genera | Verifica que Excel no este abierto, o instala LibreOffice. |
 | No hay Test Cases cerrados | La HU no tiene TCs en estado cerrado; no se certifica. |
+| `PAT no tiene permiso de ESCRITURA` al comentar video | El PAT es de solo lectura. Regeneralo con scope **Work Items (Read & Write)**. |
+| El video del buzon no se subio | Revisa que la ruta sea `Videos_Largos\HU{id}\{id_TC}\` y que el TC este cerrado (`py Modulos/Azure_API/videos_largos.py {id_HU}`). |
 
 ---
 

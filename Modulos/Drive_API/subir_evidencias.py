@@ -72,13 +72,16 @@ class DriveUploader:
         `hu` es el dict de AzureClient.get_hu_completa (usa id, modulo_balu, test_cases).
         `base_local` es la carpeta 'Evidencias HU{id}' generada por EvidenceManager.
 
-        Devuelve {tc_id: url_carpeta_cp} y la url de la carpeta de HU.
+        Devuelve la url de la carpeta de HU, {tc_id: url_carpeta_cp} y, por TC,
+        el link directo de cada archivo subido {tc_id: {nombre_archivo: url}}
+        (este ultimo se usa para enlazar el video largo en el Discussion de Azure).
         """
         base_local = Path(base_local)
         hu_folder_id = self.carpeta_evidencias_hu(hu["modulo_balu"], hu["id"])
         print(f"  Carpeta HU en Drive: {self.d.link_carpeta(hu_folder_id)}")
 
         links_por_tc = {}
+        links_archivos_por_tc = {}
         from evidencias import limpiar_nombre  # reutiliza el sanitizador
 
         for tc in hu["test_cases"]:
@@ -91,13 +94,17 @@ class DriveUploader:
                 continue
 
             cp_id = self.d.crear_carpeta(str(tc["id"]), hu_folder_id)
+            archivos_links = {}
             for archivo in archivos:
-                self.d.subir_archivo(archivo, cp_id)
+                info = self.d.subir_archivo(archivo, cp_id)
+                archivos_links[archivo.name] = info.get("webViewLink")
             links_por_tc[str(tc["id"])] = self.d.link_carpeta(cp_id)
+            links_archivos_por_tc[str(tc["id"])] = archivos_links
             print(f"    TC {tc['id']}: {len(archivos)} archivos -> {self.d.link_carpeta(cp_id)}")
 
         return {"hu_folder": self.d.link_carpeta(hu_folder_id),
-                "links_por_tc": links_por_tc}
+                "links_por_tc": links_por_tc,
+                "links_archivos_por_tc": links_archivos_por_tc}
 
     def subir_certificacion(self, modulo_balu, ruta_local) -> dict:
         """Sube el xlsx/pdf de certificacion a la carpeta Certificaciones del modulo."""

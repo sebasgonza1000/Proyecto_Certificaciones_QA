@@ -37,6 +37,7 @@ from azure_client import AzureDevOpsClient
 from evidencias import EvidenceManager
 from generar_certificacion import generar, filtrar_cerrados
 from subir_evidencias import DriveUploader, escribir_links_en_excel, inyectar_hipervinculos_pdf
+from videos_largos import fusionar_videos_en_staging, comentar_videos_en_azure
 import convertir_a_pdf as cpdf
 
 REGISTRO_TRAZABILIDAD = DATA_ROOT / "trazabilidad_certificaciones.jsonl"
@@ -78,6 +79,12 @@ def certificar(hu_id: str, modo_test: bool = False) -> dict:
         print(f"    TC {tc['id']}: {r['attachments']} adj + {r['imagenes_discussion']} img")
     print(f"  Local: {base_local}")
 
+    # 2b. Fusionar videos largos del buzon en el staging (si los hay)
+    videos_por_tc = fusionar_videos_en_staging(hu_id, base_local, cerrados)
+    if videos_por_tc:
+        print(f"  Videos largos del buzon: {sum(len(v) for v in videos_por_tc.values())} "
+              f"en {len(videos_por_tc)} TC(s)")
+
     # 3. Subir evidencias a Drive
     _paso(3, total, "Subiendo evidencias a Google Drive...")
     hu_drive = dict(hu)
@@ -86,6 +93,11 @@ def certificar(hu_id: str, modo_test: bool = False) -> dict:
     up = DriveUploader()
     res = up.subir_evidencias_hu(hu_drive, base_local)
     links = res["links_por_tc"]
+
+    # 3b. Publicar en Azure el link de Drive de cada video largo (Discussion)
+    if videos_por_tc:
+        print("  Publicando links de video en el Discussion de Azure...")
+        comentar_videos_en_azure(cli, videos_por_tc, res["links_archivos_por_tc"])
 
     # 4. Generar Excel de certificacion
     _paso(4, total, "Generando Excel de certificacion...")

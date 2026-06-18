@@ -85,6 +85,23 @@ class AzureDevOpsClient:
             raise AzureDevOpsError(f"HTTP {r.status_code}: {r.text[:200]}")
         return r
 
+    def _request(self, method, url, params=None, json_body=None):
+        """Helper para operaciones de escritura (POST/PATCH). Requiere que el PAT
+        tenga permiso de escritura sobre work items."""
+        params = dict(params or {})
+        params.setdefault("api-version", self.api_version)
+        r = self.session.request(method, url, params=params, json=json_body, timeout=60)
+        if r.status_code in (401, 203):
+            raise AzureDevOpsError(
+                "Autenticacion fallida o el PAT no tiene permiso de ESCRITURA "
+                "sobre work items (necesario para comentar en el Test Case).")
+        if r.status_code == 403:
+            raise AzureDevOpsError(
+                "HTTP 403: el PAT no tiene permiso para escribir/comentar en este work item.")
+        if r.status_code not in (200, 201):
+            raise AzureDevOpsError(f"HTTP {r.status_code}: {r.text[:200]}")
+        return r
+
     # ------------------------------------------------------------------
     # Work items
     # ------------------------------------------------------------------
@@ -176,6 +193,18 @@ class AzureDevOpsClient:
                  "autor": _identidad(c.get("createdBy")),
                  "fecha": c.get("createdDate", "")}
                 for c in data.get("comments", [])]
+
+    def add_comment(self, wid, texto_html: str) -> dict:
+        """Agrega un comentario al Discussion de un work item (escritura).
+
+        Se usa para dejar en el Test Case el enlace de Drive del video que no se
+        pudo adjuntar en Azure por tamano. `texto_html` admite HTML (enlaces).
+        """
+        url = f"{self.proj_base}/_apis/wit/workItems/{wid}/comments"
+        return self._request(
+            "POST", url,
+            params={"api-version": f"{self.api_version}-preview.3"},
+            json_body={"text": texto_html}).json()
 
     # ------------------------------------------------------------------
     # Vista consolidada de la HU
