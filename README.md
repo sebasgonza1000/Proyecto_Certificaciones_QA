@@ -209,6 +209,10 @@ Mapeo de modulo (`Custom.ModuloBalu`) a carpeta de Drive:
 - **Excel no exporta hipervinculos al PDF** en algunas versiones; por eso el
   sistema los **inyecta** despues con `pdfplumber` + `pypdf` sobre el texto
   "Ver evidencia". Por eso el enlace funciona tanto en el Excel como en el PDF.
+- **Sin duplicados al recertificar:** la carpeta local de evidencias de cada Test
+  Case se limpia antes de descargar, y la subida a Drive **omite los archivos
+  cuyo nombre ya exista** en la carpeta del TC (Drive no reemplaza por nombre,
+  crearia copias). Asi recertificar una HU no acumula evidencias repetidas.
 - El Drive de QA es una **unidad compartida**; el usuario tiene rol *Contributor*:
   puede **crear/subir/renombrar pero no borrar**. El flujo solo sube, asi que no
   afecta. Para limpiar artefactos hay que marcarlos `BORRAR_` y que un

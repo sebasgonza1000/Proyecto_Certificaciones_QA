@@ -118,7 +118,7 @@ class DriveClient:
         if solo_carpetas:
             q += f" and mimeType = '{MIME_FOLDER}'"
         res = self.service.files().list(
-            q=q, spaces="drive", fields="files(id, name, mimeType)",
+            q=q, spaces="drive", fields="files(id, name, mimeType, webViewLink)",
             supportsAllDrives=True, includeItemsFromAllDrives=True,
             pageSize=100).execute()
         return res.get("files", [])

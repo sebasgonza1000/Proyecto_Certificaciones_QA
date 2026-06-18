@@ -94,13 +94,27 @@ class DriveUploader:
                 continue
 
             cp_id = self.d.crear_carpeta(str(tc["id"]), hu_folder_id)
+            # Archivos ya presentes en la carpeta de Drive (para no duplicar al
+            # recertificar: Drive no reemplaza por nombre, crea una copia nueva).
+            existentes = {f["name"]: f for f in self.d.listar(cp_id)}
             archivos_links = {}
+            n_subidos = n_omitidos = 0
             for archivo in archivos:
+                ya = existentes.get(archivo.name)
+                if ya:
+                    archivos_links[archivo.name] = (
+                        ya.get("webViewLink")
+                        or f"https://drive.google.com/file/d/{ya['id']}/view")
+                    n_omitidos += 1
+                    continue
                 info = self.d.subir_archivo(archivo, cp_id)
                 archivos_links[archivo.name] = info.get("webViewLink")
+                n_subidos += 1
             links_por_tc[str(tc["id"])] = self.d.link_carpeta(cp_id)
             links_archivos_por_tc[str(tc["id"])] = archivos_links
-            print(f"    TC {tc['id']}: {len(archivos)} archivos -> {self.d.link_carpeta(cp_id)}")
+            print(f"    TC {tc['id']}: {n_subidos} subidos"
+                  + (f", {n_omitidos} ya existian" if n_omitidos else "")
+                  + f" -> {self.d.link_carpeta(cp_id)}")
 
         return {"hu_folder": self.d.link_carpeta(hu_folder_id),
                 "links_por_tc": links_por_tc,

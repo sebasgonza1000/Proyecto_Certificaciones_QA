@@ -100,9 +100,10 @@ def fusionar_videos_en_staging(hu_id, base_local: Path, test_cases) -> dict:
     return copiados
 
 
-def _comentario_html(items) -> str:
+def _comentario_html(items, modo_test=False) -> str:
     """Construye el HTML del comentario a partir de [(nombre, url), ...]."""
-    lineas = ["<div>Evidencia en video adjuntada en Google Drive "
+    prefijo = "<b>[PRUEBA]</b> " if modo_test else ""
+    lineas = [f"<div>{prefijo}Evidencia en video adjuntada en Google Drive "
               "(no cargada en Azure por superar el tamano permitido):</div><ul>"]
     for nombre, url in items:
         nombre_e = html.escape(nombre)
@@ -115,12 +116,13 @@ def _comentario_html(items) -> str:
 
 
 def comentar_videos_en_azure(cli: AzureDevOpsClient, videos_por_tc: dict,
-                             links_archivos_por_tc: dict) -> dict:
+                             links_archivos_por_tc: dict, modo_test=False) -> dict:
     """Publica en el Discussion de cada Test Case un comentario con el link de
     Drive de su(s) video(s).
 
     `videos_por_tc`        : {tc_id: [nombres]}  (lo que devolvio fusionar_...).
     `links_archivos_por_tc`: {tc_id: {nombre: url}}  (lo que devolvio el uploader).
+    `modo_test`            : si True, el comentario se marca con [PRUEBA].
 
     Devuelve {tc_id: "ok" | mensaje_de_error}.
     """
@@ -129,7 +131,7 @@ def comentar_videos_en_azure(cli: AzureDevOpsClient, videos_por_tc: dict,
         links_tc = links_archivos_por_tc.get(tc_id, {})
         items = [(n, links_tc.get(n)) for n in nombres]
         try:
-            cli.add_comment(tc_id, _comentario_html(items))
+            cli.add_comment(tc_id, _comentario_html(items, modo_test))
             n_ok = sum(1 for _, u in items if u)
             print(f"  Azure TC {tc_id}: comentario publicado con {n_ok} link(s) de video.")
             resultado[tc_id] = "ok"

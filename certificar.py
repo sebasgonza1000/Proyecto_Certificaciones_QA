@@ -97,7 +97,8 @@ def certificar(hu_id: str, modo_test: bool = False) -> dict:
     # 3b. Publicar en Azure el link de Drive de cada video largo (Discussion)
     if videos_por_tc:
         print("  Publicando links de video en el Discussion de Azure...")
-        comentar_videos_en_azure(cli, videos_por_tc, res["links_archivos_por_tc"])
+        comentar_videos_en_azure(cli, videos_por_tc, res["links_archivos_por_tc"],
+                                 modo_test=modo_test)
 
     # 4. Generar Excel de certificacion
     _paso(4, total, "Generando Excel de certificacion...")

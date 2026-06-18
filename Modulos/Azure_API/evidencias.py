@@ -84,8 +84,15 @@ class EvidenceManager:
           - La carpeta del TC se nombra con el ID del caso (ej. '426327').
           - Cada archivo de evidencia se nombra con el NOMBRE del caso de prueba
             (CP_HU..._Nombre), agregando _2, _3... si hay varios.
+
+        La carpeta del TC se limpia al inicio para que una recertificacion no
+        acumule copias duplicadas (_2, _3...) de la misma evidencia.
         """
         carpeta = Path(carpeta_hu) / limpiar_nombre(str(tc_id))  # carpeta = ID del caso
+        if carpeta.exists():
+            for f in carpeta.iterdir():
+                if f.is_file():
+                    f.unlink()
         carpeta.mkdir(parents=True, exist_ok=True)
         base_nombre = limpiar_nombre(tc_title)                   # archivos = nombre del caso
         usados = set()
