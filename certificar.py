@@ -1,0 +1,175 @@
+"""
+certificar.py
+COMANDO UNICO de certificacion QA de punta a punta.
+
+Con solo el ID de la Historia de Usuario hace TODO el proceso:
+  1. Consulta la HU y sus Test Cases en Azure DevOps (API REST).
+  2. Descarga las evidencias (Attachments + Discussion) de los TCs cerrados.
+  3. Sube las evidencias a Google Drive (carpeta por modulo).
+  4. Genera el Excel de certificacion (Estado=Paso, Obs=N/A, sprint del TC).
+  5. Escribe los links de Drive en el Excel.
+  6. Exporta a PDF e inyecta los hipervinculos clickables.
+  7. Sube SOLO el PDF a la carpeta Certificaciones del modulo.
+  8. Registra la certificacion en el log de trazabilidad.
+
+Uso:
+  py certificar.py 322237            # ejecucion oficial
+  py certificar.py 322237 --test     # modo prueba (carpetas/archivos con sufijo _TEST)
+"""
+
+import sys
+import json
+import argparse
+from datetime import datetime
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).parent.resolve()
+for _p in (PROJECT_ROOT,
+           PROJECT_ROOT / "Modulos" / "Azure_API",
+           PROJECT_ROOT / "Modulos" / "Drive_API",
+           PROJECT_ROOT / "Modulos" / "Conversion_PDF",
+           PROJECT_ROOT / "Modulos" / "Certificaciones"):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
+
+from config_paths import EVIDENCIAS_ROOT, DATA_ROOT
+from azure_client import AzureDevOpsClient
+from evidencias import EvidenceManager
+from generar_certificacion import generar, filtrar_cerrados
+from subir_evidencias import DriveUploader, escribir_links_en_excel, inyectar_hipervinculos_pdf
+import convertir_a_pdf as cpdf
+
+REGISTRO_TRAZABILIDAD = DATA_ROOT / "trazabilidad_certificaciones.jsonl"
+
+
+def _paso(n, total, titulo):
+    print(f"\n[{n}/{total}] {titulo}")
+
+
+def certificar(hu_id: str, modo_test: bool = False) -> dict:
+    sufijo = "_TEST" if modo_test else ""
+    total = 8
+    print("\n" + "=" * 70)
+    print(f"   CERTIFICACION QA AUTOMATICA - HU{hu_id}" + ("  [MODO TEST]" if modo_test else ""))
+    print("=" * 70)
+
+    cli = AzureDevOpsClient()
+
+    # 1. Consultar HU + Test Cases
+    _paso(1, total, "Consultando HU y Test Cases en Azure DevOps...")
+    hu = cli.get_hu_completa(hu_id)
+    cerrados = filtrar_cerrados(hu["test_cases"])
+    print(f"  {hu['title'][:55]}")
+    print(f"  Modulo: {hu['modulo_balu']} | TCs: {len(hu['test_cases'])} totales -> "
+          f"{len(cerrados)} cerrados")
+    if not cerrados:
+        print("  ERROR: No hay Test Cases cerrados; no se puede certificar.")
+        return {"ok": False, "motivo": "sin_tcs_cerrados", "hu": hu_id}
+
+    # 2. Descargar evidencias de los TCs cerrados
+    _paso(2, total, "Descargando evidencias (Attachments + Discussion)...")
+    em = EvidenceManager(cli)
+    base_local = Path(EVIDENCIAS_ROOT) / f"Evidencias HU{hu_id}"
+    total_adj = total_img = 0
+    for tc in cerrados:
+        r = em.descargar_evidencias_tc(tc["id"], tc["title"], base_local)
+        total_adj += r["attachments"]
+        total_img += r["imagenes_discussion"]
+        print(f"    TC {tc['id']}: {r['attachments']} adj + {r['imagenes_discussion']} img")
+    print(f"  Local: {base_local}")
+
+    # 3. Subir evidencias a Drive
+    _paso(3, total, "Subiendo evidencias a Google Drive...")
+    hu_drive = dict(hu)
+    hu_drive["test_cases"] = cerrados
+    hu_drive["id"] = f"{hu_id}{sufijo}"
+    up = DriveUploader()
+    res = up.subir_evidencias_hu(hu_drive, base_local)
+    links = res["links_por_tc"]
+
+    # 4. Generar Excel de certificacion
+    _paso(4, total, "Generando Excel de certificacion...")
+    rgen = generar(hu_id, cli=cli, hu=hu)
+    if not rgen.get("ok"):
+        return rgen
+    xlsx = Path(rgen["archivo"])
+
+    # 5. Escribir links de Drive en el Excel
+    _paso(5, total, "Escribiendo links de evidencia en el Excel...")
+    n_links, urls = escribir_links_en_excel(xlsx, links)
+    print(f"  Links escritos: {n_links}")
+
+    # 6. Exportar a PDF
+    _paso(6, total, "Exportando a PDF...")
+    pdf = xlsx.with_suffix(".pdf")
+    ok, msg = cpdf.convertir_excel_a_pdf(str(xlsx), str(pdf))
+    if not ok:
+        print(f"  ERROR al generar PDF: {msg}")
+        return {"ok": False, "motivo": "error_pdf", "hu": hu_id}
+
+    # 7. Inyectar hipervinculos en el PDF y subir SOLO el PDF
+    _paso(7, total, "Inyectando hipervinculos en el PDF y subiendo...")
+    inyectados = inyectar_hipervinculos_pdf(pdf, urls)
+    print(f"  Hipervinculos en PDF: {inyectados}")
+    certs_id = up.carpeta_certificaciones(hu["modulo_balu"])
+    nombre_pdf = f"Certificacion_QA_HU{hu_id}{sufijo}.pdf"
+    r_pdf = up.d.subir_archivo(pdf, certs_id, nombre=nombre_pdf)
+    pdf_link = r_pdf.get("webViewLink")
+
+    # 8. Trazabilidad
+    _paso(8, total, "Registrando trazabilidad...")
+    registro = {
+        "hu": hu_id,
+        "fecha": datetime.now().isoformat(timespec="seconds"),
+        "modulo": hu["modulo_balu"],
+        "tcs_totales": len(hu["test_cases"]),
+        "tcs_certificados": len(cerrados),
+        "evidencias_attachments": total_adj,
+        "evidencias_discussion": total_img,
+        "carpeta_evidencias_drive": res["hu_folder"],
+        "pdf_drive": pdf_link,
+        "xlsx_local": str(xlsx),
+        "pdf_local": str(pdf),
+        "modo_test": modo_test,
+    }
+    REGISTRO_TRAZABILIDAD.parent.mkdir(parents=True, exist_ok=True)
+    with open(REGISTRO_TRAZABILIDAD, "a", encoding="utf-8") as f:
+        f.write(json.dumps(registro, ensure_ascii=False) + "\n")
+
+    # Resumen
+    print("\n" + "=" * 70)
+    print(f"   CERTIFICACION HU{hu_id} COMPLETADA")
+    print("=" * 70)
+    print(f"  Test Cases certificados : {len(cerrados)}")
+    print(f"  Evidencias subidas      : {total_adj} adj + {total_img} img")
+    print(f"  Carpeta evidencias Drive: {res['hu_folder']}")
+    print(f"  PDF en Drive            : {pdf_link}")
+    print(f"  Local (xlsx + pdf)      : {xlsx.parent}")
+    print(f"  Trazabilidad            : {REGISTRO_TRAZABILIDAD}")
+    registro["ok"] = True
+    return registro
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Certificacion QA automatica de una HU.")
+    parser.add_argument("hu", help="ID de la Historia de Usuario (ej: 322237)")
+    parser.add_argument("--test", action="store_true",
+                        help="Modo prueba: nombres con sufijo _TEST en Drive")
+    args = parser.parse_args()
+
+    if not str(args.hu).isdigit():
+        print("ERROR: el ID de la HU debe ser numerico.")
+        sys.exit(1)
+
+    try:
+        r = certificar(args.hu, modo_test=args.test)
+        sys.exit(0 if r.get("ok") else 1)
+    except Exception as e:
+        print(f"\nERROR inesperado: {e}")
+        import traceback
+        traceback.print_exc()
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

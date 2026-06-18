@@ -1,0 +1,50 @@
+# ============================================
+# .gitignore - Proyecto_Certificaciones_QA
+# ============================================
+
+# Cache de Selenium (perfiles de Chrome)
+**/datos/cache/
+**/selenium_profile/
+
+# Logs
+Logs/
+**/logs/
+*.log
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyo
+
+# Archivos temporales de Excel
+~$*.xlsx
+*.tmp
+
+# Archivos de sistema
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Carpeta de salida PDF (se genera)
+Certificaciones_PDF/
+
+# IDEs y editores
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Archivos de Claude (configuracion local)
+.claude/
+
+# Credenciales y secretos (NUNCA subir a git)
+.env
+.env.*
+!.env.example
+*.pat
+credenciales*.json
+service_account*.json
+# Google OAuth (client secret y token de usuario)
+credentials_drive.json
+token_drive.json

@@ -1,0 +1,31 @@
+# ============================================================
+# Proyecto_Certificaciones_QA - Dependencias Python
+# Instalar con:  pip install -r requirements.txt
+# ============================================================
+
+# Manipulacion de Excel sin necesidad de Excel instalado
+openpyxl>=3.1.0
+
+# Analisis de datos (modulo Analisis y Control de Ejecucion)
+pandas>=2.0.0
+
+# Automatizacion del navegador (captura de evidencias y scraping Drive)
+selenium>=4.15.0
+webdriver-manager>=4.0.0
+
+# Automatizacion COM de Excel en Windows (conversion a PDF y fallback)
+# Solo necesario en Windows con Microsoft Excel instalado.
+pywin32>=306 ; sys_platform == "win32"
+
+# Integracion con Azure DevOps REST API (Fase 1)
+requests>=2.31.0
+python-dotenv>=1.0.0
+
+# Integracion con Google Drive API (Fase 4) - OAuth de usuario
+google-api-python-client>=2.100.0
+google-auth-oauthlib>=1.1.0
+google-auth-httplib2>=0.1.1
+
+# Inyeccion de hipervinculos en el PDF (Excel no los exporta) - Fase 3/4
+pypdf>=4.0.0
+pdfplumber>=0.11.0

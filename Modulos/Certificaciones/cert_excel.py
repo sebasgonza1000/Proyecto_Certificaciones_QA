@@ -1,0 +1,243 @@
+"""
+cert_excel.py
+Utilidades COMPARTIDas para crear certificaciones QA con openpyxl (sin Excel COM).
+
+Lo usan tanto el modo individual (crear_certificacion.py) como el masivo
+(crear_certificacion_masivo.py) para no duplicar logica y garantizar que ambos
+se comporten exactamente igual.
+
+Estrategia:
+- shutil copia el .xlsx de la plantilla byte a byte (preserva formatos, imagenes,
+  estilos y celdas combinadas) sin necesidad de tener Excel instalado.
+- openpyxl llena los campos de cabecera y duplica las filas de Test Cases
+  respetando el formato de la fila plantilla (fila 21).
+"""
+
+import re
+import time
+import shutil
+from copy import copy
+from pathlib import Path
+
+
+# Aprobador por defecto cuando la HU no trae uno en el CSV.
+APROBADOR_DEFAULT = "Victor Alejandro Moreno Gonzalez"
+
+# Fila de la plantilla donde empiezan los Test Cases.
+FILA_PLANTILLA = 21
+
+
+# ---------------------------------------------------------------------------
+# Helpers de datos
+# ---------------------------------------------------------------------------
+
+def determinar_carpeta_modulo(modulo_balu: str) -> str:
+    """Determina la carpeta destino (AyN / RyC / Transversal) segun el modulo Balu."""
+    modulo_lower = modulo_balu.lower() if modulo_balu else ""
+    if "recaudo" in modulo_lower or "cartera" in modulo_lower:
+        return "RyC"
+    elif "afiliaci" in modulo_lower or "novedades" in modulo_lower:
+        return "AyN"
+    else:
+        return "Transversal"
+
+
+def extraer_nombre(texto_completo: str) -> str:
+    """Extrae solo el nombre (sin correo) de un texto como 'Nombre <correo>'."""
+    if not texto_completo:
+        return ""
+    match = re.match(r'^([^<]+)', texto_completo)
+    if match:
+        return match.group(1).strip()
+    return texto_completo.strip()
+
+
+def extraer_nombre_aprobador(aprobador_completo: str) -> str:
+    """Igual que extraer_nombre pero usa APROBADOR_DEFAULT si viene vacio."""
+    nombre = extraer_nombre(aprobador_completo)
+    return nombre if nombre else APROBADOR_DEFAULT
+
+
+# ---------------------------------------------------------------------------
+# Copia del formato (sin Excel COM)
+# ---------------------------------------------------------------------------
+
+def copiar_formato(origen: Path, destino: Path) -> bool:
+    """
+    Copia el archivo Excel de formato usando shutil (copia binaria directa).
+    Preserva 100% del contenido: formatos, imagenes, estilos, celdas combinadas.
+    No requiere Excel instalado.
+    """
+    origen = Path(origen)
+    destino = Path(destino)
+
+    if destino.exists():
+        try:
+            destino.unlink()
+            time.sleep(0.3)  # Pausa breve para OneDrive/antivirus
+        except Exception as e:
+            print(f"  ADVERTENCIA: No se pudo eliminar archivo existente: {e}")
+
+    try:
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(str(origen), str(destino))
+        return True
+    except Exception as e:
+        print(f"  ERROR al copiar archivo: {e}")
+        return False
+
+
+# ---------------------------------------------------------------------------
+# Llenado de datos con openpyxl
+# ---------------------------------------------------------------------------
+
+def _copiar_estilo_celda(origen_celda, destino_celda):
+    """Copia el estilo completo de una celda a otra (para duplicar filas de TC)."""
+    if origen_celda.has_style:
+        destino_celda.font = copy(origen_celda.font)
+        destino_celda.border = copy(origen_celda.border)
+        destino_celda.fill = copy(origen_celda.fill)
+        destino_celda.number_format = origen_celda.number_format
+        destino_celda.protection = copy(origen_celda.protection)
+        destino_celda.alignment = copy(origen_celda.alignment)
+
+
+def _copiar_fila(ws, fila_origen: int, fila_destino: int, max_col: int):
+    """Copia valores, estilos y alto de una fila a otra (celdas ya desmergeadas)."""
+    for col in range(1, max_col + 1):
+        src = ws.cell(row=fila_origen, column=col)
+        dst = ws.cell(row=fila_destino, column=col)
+        dst.value = src.value
+        _copiar_estilo_celda(src, dst)
+    if fila_origen in ws.row_dimensions:
+        ws.row_dimensions[fila_destino].height = ws.row_dimensions[fila_origen].height
+
+
+def insertar_filas_tc(ws, fila_plantilla: int, n: int):
+    """
+    Inserta `n` filas extra inmediatamente debajo de la fila plantilla, replicando
+    su formato, y desplaza hacia abajo todo lo que viene despues (incluidas las
+    celdas combinadas multi-fila).
+
+    Estrategia robusta frente a celdas combinadas (lo que rompia el enfoque
+    anterior con "MergedCell object is read-only"):
+      1. Foto de todos los merges y se DESMERGEA todo (celdas vuelven escribibles).
+      2. Se desplazan las filas por debajo de la plantilla `n` posiciones.
+      3. Se llenan las `n` filas nuevas como copia de la fila plantilla.
+      4. Se reconstruyen los merges reclasificando segun su posicion:
+         - por encima de la plantilla   -> se mantienen igual
+         - dentro de la fila plantilla   -> se replican a cada fila nueva
+         - que cruzan la fila plantilla   -> se extienden `n` filas
+         - por debajo de la plantilla     -> se desplazan `n` filas
+    """
+    if n <= 0:
+        return
+
+    max_col = ws.max_column
+
+    # 1. Foto de merges y desmergear todo
+    originales = [(m.min_row, m.min_col, m.max_row, m.max_col)
+                  for m in list(ws.merged_cells.ranges)]
+    for m in list(ws.merged_cells.ranges):
+        ws.unmerge_cells(str(m))
+
+    max_row = ws.max_row
+
+    # 2. Desplazar filas por debajo de la plantilla (de abajo hacia arriba)
+    for r in range(max_row, fila_plantilla, -1):
+        _copiar_fila(ws, r, r + n, max_col)
+
+    # 3. Llenar las filas nuevas como copia de la fila plantilla
+    for i in range(1, n + 1):
+        _copiar_fila(ws, fila_plantilla, fila_plantilla + i, max_col)
+
+    # 4. Reconstruir merges
+    for (r1, c1, r2, c2) in originales:
+        if r2 < fila_plantilla:
+            ws.merge_cells(start_row=r1, start_column=c1, end_row=r2, end_column=c2)
+        elif r1 == fila_plantilla and r2 == fila_plantilla:
+            for i in range(0, n + 1):
+                ws.merge_cells(start_row=fila_plantilla + i, start_column=c1,
+                               end_row=fila_plantilla + i, end_column=c2)
+        elif r1 > fila_plantilla:
+            ws.merge_cells(start_row=r1 + n, start_column=c1,
+                           end_row=r2 + n, end_column=c2)
+        else:
+            ws.merge_cells(start_row=r1, start_column=c1,
+                           end_row=r2 + n, end_column=c2)
+
+
+def _escribir_en_celda_o_merge(ws, cell_ref: str, valor):
+    """
+    Escribe un valor en una celda, incluso si forma parte de un rango combinado.
+    openpyxl solo permite escribir en la celda superior-izquierda del merge.
+    """
+    from openpyxl.utils import coordinate_to_tuple
+    row, col = coordinate_to_tuple(cell_ref)
+    celda = ws.cell(row=row, column=col)
+
+    # Si la celda es parte de un merge, buscar la celda maestra
+    for merged_range in ws.merged_cells.ranges:
+        if (merged_range.min_row <= row <= merged_range.max_row and
+                merged_range.min_col <= col <= merged_range.max_col):
+            celda = ws.cell(row=merged_range.min_row, column=merged_range.min_col)
+            break
+
+    celda.value = valor
+
+
+def llenar_certificacion(ruta_excel: Path, hu_data: dict, verbose: bool = True) -> bool:
+    """
+    Llena los campos de la certificacion usando openpyxl.
+    Maneja celdas combinadas y duplicacion de filas de Test Cases.
+
+    hu_data espera las claves: id, iteration_path, modulo_balu, aprobador_qa,
+    y test_cases (lista de dicts con 'id' y 'title').
+    """
+    import openpyxl
+
+    def _log(msg):
+        if verbose:
+            print(msg)
+
+    try:
+        wb = openpyxl.load_workbook(str(ruta_excel))
+        ws = wb.active
+
+        # -- Campos de cabecera --------------------------------------------
+        nombre_aprobador = extraer_nombre_aprobador(hu_data.get('aprobador_qa', ''))
+        _escribir_en_celda_o_merge(ws, "F13", nombre_aprobador)
+
+        hu_texto = f"HU{hu_data['id']} - {hu_data.get('iteration_path', '')}"
+        _escribir_en_celda_o_merge(ws, "H12", hu_texto)
+
+        _escribir_en_celda_o_merge(ws, "H13", hu_data.get('modulo_balu', ''))
+
+        # -- Test Cases desde la fila plantilla ----------------------------
+        test_cases = hu_data.get('test_cases', [])
+        num_tc = len(test_cases)
+        _log(f"    Procesando {num_tc} Test Cases...")
+
+        if num_tc > 1:
+            _log(f"    Insertando {num_tc - 1} filas adicionales...")
+            insertar_filas_tc(ws, FILA_PLANTILLA, num_tc - 1)
+
+        for i, tc in enumerate(test_cases):
+            fila = FILA_PLANTILLA + i
+            ws.cell(row=fila, column=3).value = tc['id']     # Columna C (ID)
+            ws.cell(row=fila, column=4).value = tc['title']  # Columna D (Nombre)
+            # Columna E (Estado): solo si el TC trae el dato
+            if tc.get('estado'):
+                ws.cell(row=fila, column=5).value = tc['estado']
+            # Columna G (Observaciones): G esta combinada G:I, su celda maestra es col 7
+            if tc.get('observaciones') is not None:
+                ws.cell(row=fila, column=7).value = tc['observaciones']
+
+        wb.save(str(ruta_excel))
+        return True
+
+    except Exception as e:
+        print(f"  ERROR al llenar certificacion: {e}")
+        import traceback
+        traceback.print_exc()
+        return False
