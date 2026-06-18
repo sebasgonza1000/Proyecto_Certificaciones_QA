@@ -17,7 +17,7 @@ from pathlib import Path
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))  # WebScraping_Drive/scripts/
 BASE_DIR = os.path.abspath(os.path.join(SCRIPT_DIR, ".."))  # WebScraping_Drive/
 
-# Obtener la raíz del proyecto AutCert (3 niveles arriba: scripts -> Links_Drive -> Modulos -> AutCert)
+# Obtener la raíz del proyecto Proyecto_Certificaciones_QA (3 niveles arriba: scripts -> Links_Drive -> Modulos -> Proyecto_Certificaciones_QA)
 PROJECT_ROOT = Path(__file__).parent.parent.parent.parent.resolve()
 
 # Añadir la raíz del proyecto al path para importar config_paths

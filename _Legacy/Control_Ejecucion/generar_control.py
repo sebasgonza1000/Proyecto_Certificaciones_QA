@@ -1,5 +1,5 @@
 """
-GENERADOR DE ARCHIVO DE CONTROL DE EJECUCION DE PRUEBAS - AutCert
+GENERADOR DE ARCHIVO DE CONTROL DE EJECUCION DE PRUEBAS - Proyecto_Certificaciones_QA
 =================================================================
 Genera un archivo Excel con el estado de ejecucion de pruebas por HU,
 tomando datos del CSV y analizando las carpetas de evidencias.
@@ -23,7 +23,7 @@ from collections import defaultdict
 if sys.platform == 'win32':
     sys.stdout.reconfigure(encoding='utf-8')
 
-# Obtener la raiz del proyecto (3 niveles arriba: script -> Control_Ejecucion -> Modulos -> AutCert)
+# Obtener la raiz del proyecto (3 niveles arriba: script -> Control_Ejecucion -> Modulos -> Proyecto_Certificaciones_QA)
 PROJECT_ROOT = Path(__file__).parent.parent.parent.resolve()
 
 # Agregar al path para importar config_paths

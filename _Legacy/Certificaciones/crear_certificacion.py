@@ -16,7 +16,7 @@ import os
 import csv
 from pathlib import Path
 
-# Raiz del proyecto (Certificaciones -> Modulos -> AutCert) para importar config_paths
+# Raiz del proyecto (Certificaciones -> Modulos -> Proyecto_Certificaciones_QA) para importar config_paths
 PROJECT_ROOT = Path(__file__).parent.parent.parent.resolve()
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))

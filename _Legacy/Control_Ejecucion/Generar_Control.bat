@@ -1,10 +1,10 @@
 @echo off
 chcp 65001 > nul
-title Generar Archivo de Control - AutCert
+title Generar Archivo de Control - Proyecto_Certificaciones_QA
 
 echo ============================================================
 echo    GENERADOR DE ARCHIVO DE CONTROL DE EJECUCION
-echo    AutCert - Automatizacion de Certificaciones QA
+echo    Proyecto_Certificaciones_QA - Automatizacion de Certificaciones QA
 echo ============================================================
 echo.
 

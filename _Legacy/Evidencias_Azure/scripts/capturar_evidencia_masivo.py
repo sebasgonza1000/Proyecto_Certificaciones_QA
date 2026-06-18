@@ -31,7 +31,7 @@ from configuracion_evidencias import (
     verificar_sesion_guardada
 )
 
-# Obtener la raíz del proyecto AutCert (4 niveles arriba: scripts -> Evidencias_Azure -> Modulos -> AutCert)
+# Obtener la raíz del proyecto Proyecto_Certificaciones_QA (4 niveles arriba: scripts -> Evidencias_Azure -> Modulos -> Proyecto_Certificaciones_QA)
 PROJECT_ROOT = Path(__file__).parent.parent.parent.parent.resolve()
 
 # Añadir la raíz del proyecto al path para importar config_paths

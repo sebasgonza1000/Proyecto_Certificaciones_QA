@@ -24,7 +24,7 @@ from config_paths import (
 )
 
 print("="*80)
-print("VERIFICACIÓN DE RUTAS DINÁMICAS - AutCert")
+print("VERIFICACIÓN DE RUTAS DINÁMICAS - Proyecto_Certificaciones_QA")
 print("="*80)
 print()
 

@@ -10,8 +10,8 @@ PROJECT_ROOT = Path(__file__).parent.resolve()
 
 **Traducción:** "¿Dónde estoy yo (el script)?"
 
-**Ejemplo:** Si el script está en `C:/Proyectos/AutCert/config_paths.py`
-- Resultado: `PROJECT_ROOT = C:/Proyectos/AutCert`
+**Ejemplo:** Si el script está en `C:/Proyectos/Proyecto_Certificaciones_QA/config_paths.py`
+- Resultado: `PROJECT_ROOT = C:/Proyectos/Proyecto_Certificaciones_QA`
 
 ---
 
@@ -24,7 +24,7 @@ DATA_ROOT = PARENT_DIR / "EntregaCerts"
 
 **Traducción:** "Sube un nivel y busca la carpeta EntregaCerts"
 
-**Ejemplo:** Si `PROJECT_ROOT = C:/Proyectos/AutCert`
+**Ejemplo:** Si `PROJECT_ROOT = C:/Proyectos/Proyecto_Certificaciones_QA`
 - `PARENT_DIR = C:/Proyectos`
 - `DATA_ROOT = C:/Proyectos/EntregaCerts`
 
@@ -55,7 +55,7 @@ EVIDENCIAS_ROOT = DATA_ROOT / "Evidencias"
 │   ├── 📂 Certificaciones_PDF/           ← PDF_ROOT = DATA_ROOT / "Certificaciones_PDF"
 │   └── 📂 Evidencias/                    ← EVIDENCIAS_ROOT = DATA_ROOT / "Evidencias"
 │
-└── 📂 AutCert/                           ← PROJECT_ROOT = Path(__file__).parent
+└── 📂 Proyecto_Certificaciones_QA/                           ← PROJECT_ROOT = Path(__file__).parent
     ├── 📄 config_paths.py                ← __file__ (este archivo)
     ├── 📂 Modulos/
     ├── 📂 Assets/
@@ -95,11 +95,11 @@ print(ruta)  # C:/Proyectos/EntregaCerts/Certificaciones/AyN
 
 ```python
 # Paso 1: Python detecta dónde está el archivo
-__file__ = "C:/Users/Julian/Documentos/AutCert/config_paths.py"
+__file__ = "C:/Users/Julian/Documentos/Proyecto_Certificaciones_QA/config_paths.py"
 
 # Paso 2: Convierte a Path y obtiene el directorio
 PROJECT_ROOT = Path(__file__).parent.resolve()
-# PROJECT_ROOT = Path("C:/Users/Julian/Documentos/AutCert")
+# PROJECT_ROOT = Path("C:/Users/Julian/Documentos/Proyecto_Certificaciones_QA")
 
 # Paso 3: Sube un nivel
 PARENT_DIR = PROJECT_ROOT.parent
@@ -131,7 +131,7 @@ C:/Users/Julian/Documentos/
 │   ├── Certificaciones/      ← Ruta final: C:/Users/Julian/Documentos/EntregaCerts/Certificaciones
 │   ├── Certificaciones_PDF/
 │   └── Evidencias/
-└── AutCert/
+└── Proyecto_Certificaciones_QA/
     └── config_paths.py       ← __file__ está aquí
 ```
 
@@ -142,7 +142,7 @@ D:/Trabajo/MisProyectos/
 │   ├── Certificaciones/      ← Ruta final: D:/Trabajo/MisProyectos/EntregaCerts/Certificaciones
 │   ├── Certificaciones_PDF/
 │   └── Evidencias/
-└── AutCert/
+└── Proyecto_Certificaciones_QA/
     └── config_paths.py       ← __file__ está aquí
 ```
 
@@ -153,7 +153,7 @@ D:/Trabajo/MisProyectos/
 │   ├── Certificaciones/      ← Ruta final: /home/pedro/proyectos/EntregaCerts/Certificaciones
 │   ├── Certificaciones_PDF/
 │   └── Evidencias/
-└── AutCert/
+└── Proyecto_Certificaciones_QA/
     └── config_paths.py       ← __file__ está aquí
 ```
 
@@ -189,7 +189,7 @@ Imagina que eres un cartero:
 ### `__file__`
 - Variable especial de Python
 - Contiene la ruta del archivo .py que se está ejecutando
-- Ejemplo: `"C:/Proyectos/AutCert/config_paths.py"`
+- Ejemplo: `"C:/Proyectos/Proyecto_Certificaciones_QA/config_paths.py"`
 
 ### `Path()`
 - Clase de Python para manejar rutas
@@ -210,7 +210,7 @@ Imagina que eres un cartero:
 
 Cuando copies el proyecto a un nuevo PC:
 
-- [ ] Copiar la carpeta `AutCert` completa
+- [ ] Copiar la carpeta `Proyecto_Certificaciones_QA` completa
 - [ ] Colocarla en cualquier ubicación
 - [ ] Ejecutar cualquier script
 - [ ] La carpeta `EntregaCerts` se crea automáticamente al lado
@@ -261,7 +261,7 @@ Si algo no funciona:
    ¿Tienes esto?
    - Alguna carpeta/
      ├── EntregaCerts/
-     └── AutCert/
+     └── Proyecto_Certificaciones_QA/
    ```
 
 2. **Ejecuta un test:**

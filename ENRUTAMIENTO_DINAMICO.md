@@ -1,4 +1,4 @@
-# 📁 Enrutamiento Dinámico en AutCert
+# 📁 Enrutamiento Dinámico en Proyecto_Certificaciones_QA
 
 ## 🎯 ¿Qué es el Enrutamiento Dinámico?
 
@@ -7,7 +7,7 @@ El **enrutamiento dinámico** es un sistema que permite que el código encuentre
 En lugar de usar rutas "hardcodeadas" como:
 ```python
 # ❌ MAL - No funciona en otros PCs
-ruta = "C:/Users/julia/Desktop/AutCert/Certificaciones"
+ruta = "C:/Users/julia/Desktop/Proyecto_Certificaciones_QA/Certificaciones"
 ```
 
 Usamos rutas que se calculan automáticamente:
@@ -20,7 +20,7 @@ ruta = PROJECT_ROOT / "Certificaciones"
 
 ## 🗂️ Estructura del Proyecto
 
-El proyecto AutCert se organiza en **DOS carpetas separadas**:
+El proyecto Proyecto_Certificaciones_QA se organiza en **DOS carpetas separadas**:
 
 ```
 📂 Cualquier ubicación en tu PC/
@@ -38,7 +38,7 @@ El proyecto AutCert se organiza en **DOS carpetas separadas**:
 │   │
 │   └── 📂 Evidencias/
 │
-└── 📂 AutCert/                         ← CARPETA DEL PROYECTO (Código fuente)
+└── 📂 Proyecto_Certificaciones_QA/                         ← CARPETA DEL PROYECTO (Código fuente)
     ├── 📄 config_paths.py              ← Configuración de rutas
     ├── 📄 README.md
     ├── 📂 Modulos/
@@ -65,7 +65,7 @@ El archivo `config_paths.py` usa Python para detectar dónde está ubicado:
 ```python
 # 1. Detectar dónde está este archivo (config_paths.py)
 PROJECT_ROOT = Path(__file__).parent.resolve()
-# Resultado: C:/Users/Julian/Proyectos/AutCert
+# Resultado: C:/Users/Julian/Proyectos/Proyecto_Certificaciones_QA
 ```
 
 **¿Qué hace `Path(__file__)`?**
@@ -76,7 +76,7 @@ PROJECT_ROOT = Path(__file__).parent.resolve()
 
 ### Paso 2: Encontrar la Carpeta Contenedora
 
-Una vez que sabemos dónde está `AutCert/`, subimos un nivel:
+Una vez que sabemos dónde está `Proyecto_Certificaciones_QA/`, subimos un nivel:
 
 ```python
 # 2. Subir un nivel para encontrar la carpeta contenedora
@@ -89,7 +89,7 @@ PARENT_DIR = PROJECT_ROOT.parent
 Desde la carpeta contenedora, definimos `EntregaCerts` como carpeta hermana:
 
 ```python
-# 3. Definir la carpeta de datos (hermana de AutCert)
+# 3. Definir la carpeta de datos (hermana de Proyecto_Certificaciones_QA)
 DATA_ROOT = PARENT_DIR / "EntregaCerts"
 # Resultado: C:/Users/Julian/Proyectos/EntregaCerts
 ```
@@ -101,7 +101,7 @@ Ahora todas las rutas se construyen desde estas bases:
 ```python
 # Rutas en la carpeta de código
 LOGS_DIR = PROJECT_ROOT / "Logs"
-# Resultado: C:/Users/Julian/Proyectos/AutCert/Logs
+# Resultado: C:/Users/Julian/Proyectos/Proyecto_Certificaciones_QA/Logs
 
 # Rutas en la carpeta de datos
 CERTIFICACIONES_ROOT = DATA_ROOT / "Certificaciones"
@@ -123,11 +123,11 @@ PDF_ROOT = DATA_ROOT / "Certificaciones_PDF"
 ```
 C:/Users/Julian/Proyectos/
 ├── EntregaCerts/          ← Se crea aquí automáticamente
-└── AutCert/               ← Código
+└── Proyecto_Certificaciones_QA/               ← Código
 ```
 
 **Rutas resultantes:**
-- `PROJECT_ROOT` = `C:/Users/Julian/Proyectos/AutCert`
+- `PROJECT_ROOT` = `C:/Users/Julian/Proyectos/Proyecto_Certificaciones_QA`
 - `DATA_ROOT` = `C:/Users/Julian/Proyectos/EntregaCerts`
 - `CERTIFICACIONES_ROOT` = `C:/Users/Julian/Proyectos/EntregaCerts/Certificaciones`
 
@@ -136,11 +136,11 @@ C:/Users/Julian/Proyectos/
 ```
 D:/Trabajo/MisProyectos/
 ├── EntregaCerts/          ← Se crea aquí automáticamente
-└── AutCert/               ← Código
+└── Proyecto_Certificaciones_QA/               ← Código
 ```
 
 **Rutas resultantes:**
-- `PROJECT_ROOT` = `D:/Trabajo/MisProyectos/AutCert`
+- `PROJECT_ROOT` = `D:/Trabajo/MisProyectos/Proyecto_Certificaciones_QA`
 - `DATA_ROOT` = `D:/Trabajo/MisProyectos/EntregaCerts`
 - `CERTIFICACIONES_ROOT` = `D:/Trabajo/MisProyectos/EntregaCerts/Certificaciones`
 
@@ -149,11 +149,11 @@ D:/Trabajo/MisProyectos/
 ```
 C:/Users/Pedro/Desktop/
 ├── EntregaCerts/          ← Se crea aquí automáticamente
-└── AutCert/               ← Código
+└── Proyecto_Certificaciones_QA/               ← Código
 ```
 
 **Rutas resultantes:**
-- `PROJECT_ROOT` = `C:/Users/Pedro/Desktop/AutCert`
+- `PROJECT_ROOT` = `C:/Users/Pedro/Desktop/Proyecto_Certificaciones_QA`
 - `DATA_ROOT` = `C:/Users/Pedro/Desktop/EntregaCerts`
 - `CERTIFICACIONES_ROOT` = `C:/Users/Pedro/Desktop/EntregaCerts/Certificaciones`
 
@@ -165,7 +165,7 @@ C:/Users/Pedro/Desktop/
 graph TD
     A[Script ejecutado] --> B[Importa config_paths.py]
     B --> C[Path__file__ detecta ubicación]
-    C --> D[PROJECT_ROOT = AutCert/]
+    C --> D[PROJECT_ROOT = Proyecto_Certificaciones_QA/]
     D --> E[PARENT_DIR = carpeta contenedora]
     E --> F[DATA_ROOT = EntregaCerts/]
     F --> G[Construir todas las rutas]
@@ -201,10 +201,10 @@ CSV_PATH = CSV_PATH_STR
 ### Ejemplo: Script en Modulos/Conversion_PDF/convertir_a_pdf.py
 
 ```python
-# Script está en: AutCert/Modulos/Conversion_PDF/convertir_a_pdf.py
+# Script está en: Proyecto_Certificaciones_QA/Modulos/Conversion_PDF/convertir_a_pdf.py
 
-# Para llegar a AutCert/ desde aquí:
-# convertir_a_pdf.py -> Conversion_PDF -> Modulos -> AutCert
+# Para llegar a Proyecto_Certificaciones_QA/ desde aquí:
+# convertir_a_pdf.py -> Conversion_PDF -> Modulos -> Proyecto_Certificaciones_QA
 PROJECT_ROOT = Path(__file__).parent.parent.parent.resolve()
 #                      ↑         ↑         ↑
 #                      1         2         3 niveles arriba
@@ -220,7 +220,7 @@ PROJECT_ROOT = Path(__file__).parent.parent.parent.resolve()
 - ✅ No requiere configuración manual
 
 ### 2. **Separación de Código y Datos**
-- ✅ Código (AutCert/) se puede versionar en Git fácilmente
+- ✅ Código (Proyecto_Certificaciones_QA/) se puede versionar en Git fácilmente
 - ✅ Datos (EntregaCerts/) se mantienen separados
 - ✅ Fácil hacer backup del código sin archivos pesados
 
@@ -240,9 +240,9 @@ PROJECT_ROOT = Path(__file__).parent.parent.parent.resolve()
 
 ### Instalación Inicial
 
-1. **Copia la carpeta AutCert** a cualquier ubicación:
+1. **Copia la carpeta Proyecto_Certificaciones_QA** a cualquier ubicación:
    ```
-   Ejemplo: C:/MisProyectos/AutCert
+   Ejemplo: C:/MisProyectos/Proyecto_Certificaciones_QA
    ```
 
 2. **Ejecuta cualquier script**:
@@ -250,11 +250,11 @@ PROJECT_ROOT = Path(__file__).parent.parent.parent.resolve()
    python Modulos/Conversion_PDF/convertir_a_pdf.py
    ```
 
-3. **La carpeta EntregaCerts se crea automáticamente** al lado de AutCert:
+3. **La carpeta EntregaCerts se crea automáticamente** al lado de Proyecto_Certificaciones_QA:
    ```
    C:/MisProyectos/
    ├── EntregaCerts/     ← Se creó automáticamente
-   └── AutCert/          ← Tu código
+   └── Proyecto_Certificaciones_QA/          ← Tu código
    ```
 
 ### Mover el Proyecto
@@ -283,7 +283,7 @@ Si necesitas cambiar dónde se guardan los datos, edita `config_paths.py`:
 DATA_ROOT = Path("D:/DatosCertificaciones")
 
 # Opción 2: Carpeta de datos en el home del usuario
-DATA_ROOT = Path.home() / "AutCert_Datos"
+DATA_ROOT = Path.home() / "Proyecto_Certificaciones_QA_Datos"
 
 # Opción 3: Usar variable de entorno
 import os
@@ -298,8 +298,8 @@ DATA_ROOT = Path(os.getenv('AUTCERT_DATA', PARENT_DIR / "EntregaCerts"))
 
 ```python
 # convertir_a_pdf.py
-CERTIFICACIONES_ROOT = r"C:\Users\julia\Desktop\AutCert\Certificaciones"
-PDF_ROOT = r"C:\Users\julia\Desktop\AutCert\Certificaciones_PDF"
+CERTIFICACIONES_ROOT = r"C:\Users\julia\Desktop\Proyecto_Certificaciones_QA\Certificaciones"
+PDF_ROOT = r"C:\Users\julia\Desktop\Proyecto_Certificaciones_QA\Certificaciones_PDF"
 
 # Problemas:
 # - Solo funciona en el PC de julia
@@ -355,7 +355,7 @@ PDF_ROOT = PDF_ROOT_STR
 **Causa:** El archivo `data.csv` no está en `Assets/Base de datos/`
 
 **Solución:**
-1. Verifica que el archivo existe: `AutCert/Assets/Base de datos/data.csv`
+1. Verifica que el archivo existe: `Proyecto_Certificaciones_QA/Assets/Base de datos/data.csv`
 2. Si no existe, copia tu CSV a esa ubicación
 3. El script mostrará la ruta exacta donde lo está buscando
 
@@ -376,7 +376,7 @@ PDF_ROOT = PDF_ROOT_STR
 
 **Solución:**
 1. Verifica que ejecutas el script desde la estructura correcta
-2. El script debe estar dentro de `AutCert/` o sus subcarpetas
+2. El script debe estar dentro de `Proyecto_Certificaciones_QA/` o sus subcarpetas
 3. Revisa que el código de detección de `PROJECT_ROOT` sea correcto
 
 ---

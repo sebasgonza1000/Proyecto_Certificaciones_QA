@@ -1,5 +1,5 @@
 """
-HERRAMIENTA DE ANÁLISIS DE DATOS - AutCert
+HERRAMIENTA DE ANÁLISIS DE DATOS - Proyecto_Certificaciones_QA
 ==========================================
 Análisis completo de data.csv usando pandas para mejor manipulación de datos.
 
@@ -23,7 +23,7 @@ from pathlib import Path
 if sys.platform == 'win32':
     sys.stdout.reconfigure(encoding='utf-8')
 
-# Obtener la raíz del proyecto AutCert (2 niveles arriba: Analisis -> Modulos -> AutCert)
+# Obtener la raíz del proyecto Proyecto_Certificaciones_QA (2 niveles arriba: Analisis -> Modulos -> Proyecto_Certificaciones_QA)
 PROJECT_ROOT = Path(__file__).parent.parent.parent.resolve()
 
 # Añadir la raíz del proyecto al path para importar config_paths
@@ -286,7 +286,7 @@ def generar_reporte_completo(df):
         sys.stdout = f
 
         print("="*80)
-        print("REPORTE COMPLETO DE ANÁLISIS - AutCert")
+        print("REPORTE COMPLETO DE ANÁLISIS - Proyecto_Certificaciones_QA")
         print(f"Generado: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
         print("="*80)
 
@@ -309,7 +309,7 @@ def menu_principal():
 
     while True:
         print("\n" + "="*80)
-        print("HERRAMIENTA DE ANÁLISIS DE DATOS - AutCert")
+        print("HERRAMIENTA DE ANÁLISIS DE DATOS - Proyecto_Certificaciones_QA")
         print("="*80)
         print("\n1. Análisis General")
         print("2. Análisis por Tester")

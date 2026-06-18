@@ -1,5 +1,5 @@
 """
-RENOMBRAR EVIDENCIAS - AutCert
+RENOMBRAR EVIDENCIAS - Proyecto_Certificaciones_QA
 ================================
 Renombra todas las evidencias capturadas según el título del Test Case en data.csv
 
@@ -19,7 +19,7 @@ from pathlib import Path
 if sys.platform == 'win32':
     sys.stdout.reconfigure(encoding='utf-8')
 
-# Obtener la raíz del proyecto AutCert (2 niveles arriba: Renombrado -> Modulos -> AutCert)
+# Obtener la raíz del proyecto Proyecto_Certificaciones_QA (2 niveles arriba: Renombrado -> Modulos -> Proyecto_Certificaciones_QA)
 PROJECT_ROOT = Path(__file__).parent.parent.parent.resolve()
 
 # Añadir la raíz del proyecto al path para importar config_paths
@@ -222,7 +222,7 @@ def generar_reporte_previo(archivos, titulos):
 
 def main():
     print("="*80)
-    print("RENOMBRAR EVIDENCIAS - AutCert")
+    print("RENOMBRAR EVIDENCIAS - Proyecto_Certificaciones_QA")
     print("="*80)
     print()
 

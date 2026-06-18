@@ -38,7 +38,7 @@ from configuracion_drive import (
     verificar_sesion_guardada
 )
 
-# Obtener la raíz del proyecto AutCert (3 niveles arriba: scripts -> Links_Drive -> Modulos -> AutCert)
+# Obtener la raíz del proyecto Proyecto_Certificaciones_QA (3 niveles arriba: scripts -> Links_Drive -> Modulos -> Proyecto_Certificaciones_QA)
 PROJECT_ROOT = Path(__file__).parent.parent.parent.parent.resolve()
 
 # Añadir la raíz del proyecto al path para importar config_paths
