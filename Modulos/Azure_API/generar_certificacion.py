@@ -64,6 +64,7 @@ def generar(hu_id, cli: AzureDevOpsClient = None, base_dir: Path = None, hu: dic
         "iteration_path": sprint_tc,
         "modulo_balu": hu["modulo_balu"],
         "aprobador_qa": hu["aprobador_qa"],
+        "responsable": hu["responsable"],
         "test_cases": [
             {"id": tc["id"], "title": tc["title"], "estado": "Paso", "observaciones": "N/A"}
             for tc in cerrados

@@ -205,8 +205,13 @@ def llenar_certificacion(ruta_excel: Path, hu_data: dict, verbose: bool = True) 
         ws = wb.active
 
         # -- Campos de cabecera --------------------------------------------
-        nombre_aprobador = extraer_nombre_aprobador(hu_data.get('aprobador_qa', ''))
-        _escribir_en_celda_o_merge(ws, "F13", nombre_aprobador)
+        # F13 = "Responsable que solicita" -> es el responsable (System.AssignedTo
+        # de la HU), NO el Aprobador QA. Se mantiene el aprobador como respaldo
+        # solo si la HU no trae responsable asignado.
+        nombre_responsable = extraer_nombre(hu_data.get('responsable', ''))
+        if not nombre_responsable:
+            nombre_responsable = extraer_nombre_aprobador(hu_data.get('aprobador_qa', ''))
+        _escribir_en_celda_o_merge(ws, "F13", nombre_responsable)
 
         hu_texto = f"HU{hu_data['id']} - {hu_data.get('iteration_path', '')}"
         _escribir_en_celda_o_merge(ws, "H12", hu_texto)

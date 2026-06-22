@@ -15,6 +15,7 @@ Probar (lista la carpeta raiz QA):
 
 import os
 import sys
+import unicodedata
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -30,6 +31,14 @@ SCOPES = ["https://www.googleapis.com/auth/drive"]
 
 PROJECT_ROOT = Path(__file__).parent.parent.parent.resolve()
 MIME_FOLDER = "application/vnd.google-apps.folder"
+
+
+def _normalizar(nombre: str) -> str:
+    """Normaliza un nombre para comparar sin tildes ni mayusculas/minusculas.
+    'Documentos de Certificacion' == 'Documentos de Certificación'."""
+    s = unicodedata.normalize("NFKD", nombre or "")
+    s = "".join(c for c in s if not unicodedata.combining(c))
+    return " ".join(s.split()).lower()
 
 
 class DriveError(Exception):
@@ -76,16 +85,30 @@ class DriveClient:
     # Operaciones de carpetas / archivos
     # ------------------------------------------------------------------
     def buscar_carpeta(self, nombre, parent_id=None):
-        """Busca una carpeta por nombre dentro de un padre. Devuelve id o None."""
-        q = (f"name = '{nombre.replace(chr(39), chr(92) + chr(39))}' "
-             f"and mimeType = '{MIME_FOLDER}' and trashed = false")
+        """Busca una carpeta por nombre dentro de un padre. Devuelve id o None.
+
+        Compara ignorando tildes y mayusculas/minusculas: la API de Drive con
+        'name =' es sensible a ambos, lo que provocaba crear carpetas duplicadas
+        (p.ej. 'Documentos de Certificacion' vs la real 'Documentos de
+        Certificación'). Lista las carpetas del padre y compara normalizado.
+        """
+        objetivo = _normalizar(nombre)
+        q = f"mimeType = '{MIME_FOLDER}' and trashed = false"
         if parent_id:
             q += f" and '{parent_id}' in parents"
-        res = self.service.files().list(
-            q=q, spaces="drive", fields="files(id, name)",
-            supportsAllDrives=True, includeItemsFromAllDrives=True).execute()
-        archivos = res.get("files", [])
-        return archivos[0]["id"] if archivos else None
+        page_token = None
+        while True:
+            res = self.service.files().list(
+                q=q, spaces="drive", fields="nextPageToken, files(id, name)",
+                supportsAllDrives=True, includeItemsFromAllDrives=True,
+                pageSize=100, pageToken=page_token).execute()
+            for a in res.get("files", []):
+                if _normalizar(a["name"]) == objetivo:
+                    return a["id"]
+            page_token = res.get("nextPageToken")
+            if not page_token:
+                break
+        return None
 
     def crear_carpeta(self, nombre, parent_id=None):
         """Crea una carpeta (o devuelve la existente si ya esta)."""
@@ -108,6 +131,18 @@ class DriveClient:
             body=meta, media_body=media, fields="id, webViewLink",
             supportsAllDrives=True).execute()
         return archivo
+
+    def enviar_a_papelera(self, file_id):
+        """Manda un archivo a la papelera (no lo borra permanentemente).
+
+        Usa update(trashed=True) en vez de delete(): mover a la papelera solo
+        requiere permiso de edicion sobre el archivo (sirve cuando no hay permiso
+        para el borrado definitivo). Devuelve True si quedo en la papelera.
+        """
+        self.service.files().update(
+            fileId=file_id, body={"trashed": True},
+            supportsAllDrives=True).execute()
+        return True
 
     def link_carpeta(self, folder_id):
         return f"https://drive.google.com/drive/folders/{folder_id}"
