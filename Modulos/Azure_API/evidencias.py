@@ -55,13 +55,25 @@ class EvidenceManager:
         self.cli = client or AzureDevOpsClient()
 
     def _imagenes_de_comentarios(self, comentarios) -> list:
-        """Extrae las URLs de imagenes embebidas (<img src=...>) en el Discussion."""
+        """Extrae URLs de imagenes embebidas en el Discussion.
+
+        Azure puede devolverlas como HTML (<img src="...">) o como Markdown
+        (![image.png](.../_apis/wit/attachments/...)).
+        """
         urls = []
+        vistos = set()
         for c in comentarios:
-            for src in re.findall(r'<img[^>]+src="([^"]+)"', c.get("texto", "")):
+            texto = c.get("texto", "")
+
+            candidatos = []
+            candidatos.extend(re.findall(r'<img[^>]+src=["\']([^"\']+)["\']', texto))
+            candidatos.extend(re.findall(r'!\[[^\]]*\]\(([^)]+)\)', texto))
+
+            for src in candidatos:
                 src = html.unescape(src)
-                if "/_apis/wit/attachments/" in src:
+                if "/_apis/wit/attachments/" in src and src not in vistos:
                     urls.append(src)
+                    vistos.add(src)
         return urls
 
     @staticmethod

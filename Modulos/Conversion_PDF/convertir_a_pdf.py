@@ -233,6 +233,41 @@ def convertir_excel_a_pdf(ruta_excel, ruta_pdf):
     return (False, f"Sin motor de conversion disponible (Excel COM ausente; {mensaje})")
 
 
+def convertir_excel_a_pdf_timeout(ruta_excel, ruta_pdf, timeout=240):
+    """
+    Igual que convertir_excel_a_pdf pero con limite de tiempo.
+
+    Motivo: el motor Excel COM puede colgarse de forma silenciosa (un dialogo
+    modal invisible, un proceso EXCEL.EXE zombie que bloquea el archivo, etc.) y
+    NO tiene timeout propio, dejando el proceso pegado indefinidamente. Aqui la
+    conversion corre en un hilo daemon; si supera `timeout` segundos se devuelve
+    un fallo claro en vez de quedarse esperando para siempre. El hilo colgado
+    muere al terminar el proceso de Python.
+
+    Retorna: (exito, mensaje)
+    """
+    import threading
+
+    resultado = {}
+
+    def _run():
+        try:
+            resultado["r"] = convertir_excel_a_pdf(ruta_excel, ruta_pdf)
+        except Exception as e:  # noqa: BLE001 - se reporta como fallo controlado
+            resultado["r"] = (False, f"Excepcion en conversion: {e}")
+
+    hilo = threading.Thread(target=_run, daemon=True)
+    hilo.start()
+    hilo.join(timeout)
+
+    if hilo.is_alive():
+        return (False,
+                f"Timeout: la conversion a PDF supero {timeout}s "
+                f"(posible Excel colgado o proceso EXCEL.EXE zombie). "
+                f"Revisa el Administrador de tareas y cierra procesos EXCEL.EXE.")
+    return resultado.get("r", (False, "La conversion no devolvio resultado."))
+
+
 def _convertir_con_excel_com(ruta_excel, ruta_pdf):
     """
     Convierte un archivo Excel a PDF usando COM de Excel

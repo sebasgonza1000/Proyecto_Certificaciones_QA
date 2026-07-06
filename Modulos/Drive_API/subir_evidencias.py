@@ -120,6 +120,38 @@ class DriveUploader:
                 "links_por_tc": links_por_tc,
                 "links_archivos_por_tc": links_archivos_por_tc}
 
+    def links_evidencias_hu(self, hu) -> dict:
+        """Recupera los links de Drive de la evidencia YA subida, sin re-subir.
+
+        Sirve para REANUDAR la certificacion cuando las evidencias ya estan en
+        Drive pero falto generar/subir el PDF. Resuelve la carpeta 'Evidencias
+        HU{id}', y para cada Test Case con una subcarpeta (nombrada con el id del
+        caso) que contenga archivos, devuelve el link de esa carpeta.
+
+        Devuelve {hu_folder, links_por_tc, total_archivos}.
+        """
+        hu_folder_id = self.carpeta_evidencias_hu(hu["modulo_balu"], hu["id"])
+        subcarpetas = {f["name"]: f for f in self.d.listar(hu_folder_id, solo_carpetas=True)}
+
+        links_por_tc = {}
+        total_archivos = 0
+        for tc in hu["test_cases"]:
+            info = subcarpetas.get(str(tc["id"]))
+            if not info:
+                continue
+            archivos = [a for a in self.d.listar(info["id"])
+                        if a.get("mimeType") != "application/vnd.google-apps.folder"]
+            if not archivos:
+                continue
+            links_por_tc[str(tc["id"])] = self.d.link_carpeta(info["id"])
+            total_archivos += len(archivos)
+            print(f"    TC {tc['id']}: {len(archivos)} archivos en Drive -> "
+                  f"{self.d.link_carpeta(info['id'])}")
+
+        return {"hu_folder": self.d.link_carpeta(hu_folder_id),
+                "links_por_tc": links_por_tc,
+                "total_archivos": total_archivos}
+
     def subir_certificacion(self, modulo_balu, ruta_local) -> dict:
         """Sube el xlsx/pdf de certificacion a la carpeta Certificaciones del modulo."""
         certs_id = self.carpeta_certificaciones(modulo_balu)

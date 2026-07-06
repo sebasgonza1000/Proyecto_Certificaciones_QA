@@ -126,6 +126,9 @@ CONTROL_EJECUCION_DIR = MODULOS_DIR / "Control_Ejecucion"
 LOG_CONVERSION_PDF = LOGS_DIR / "conversion.log"
 LOG_RENOMBRADO = LOGS_DIR / "renombrado.log"
 LOG_CONTROL_EJECUCION = LOGS_DIR / "control_ejecucion.log"
+# Log del comando unico de certificacion (certificar.py): traza cada paso,
+# heartbeat de "sigue corriendo" y estado final OK/ERROR por corrida.
+LOG_CERTIFICACION = LOGS_DIR / "certificacion.log"
 
 # Archivos de salida específicos
 CONTROL_EJECUCION_OUTPUT = CONTROL_EJECUCION_DIR / "datos" / "control_ejecucion.xlsx"
@@ -192,6 +195,7 @@ EVIDENCIAS_ROOT_STR = str(EVIDENCIAS_ROOT)
 VIDEOS_LARGOS_ROOT_STR = str(VIDEOS_LARGOS_ROOT)
 REPORTES_DIR_STR = str(REPORTES_DIR)
 LOG_CONVERSION_PDF_STR = str(LOG_CONVERSION_PDF)
+LOG_CERTIFICACION_STR = str(LOG_CERTIFICACION)
 LOG_RENOMBRADO_STR = str(LOG_RENOMBRADO)
 CONTROL_EJECUCION_DIR_STR = str(CONTROL_EJECUCION_DIR)
 CONTROL_EJECUCION_OUTPUT_STR = str(CONTROL_EJECUCION_OUTPUT)
