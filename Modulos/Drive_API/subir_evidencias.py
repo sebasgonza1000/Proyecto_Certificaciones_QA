@@ -174,13 +174,26 @@ def escribir_links_en_excel(ruta_excel, links_por_tc: dict, texto=TEXTO_LINK):
     return len(urls_en_orden), urls_en_orden
 
 
+import re as _re
+
+_ID_CASO = _re.compile(r"^\d{4,8}$")   # los IDs de caso son numeros de 4-8 digitos
+
+
 def inyectar_hipervinculos_pdf(ruta_pdf, urls_en_orden, texto=TEXTO_LINK) -> int:
     """
     Inyecta enlaces clickables en el PDF sobre el texto 'Ver evidencia'.
 
     Necesario porque Excel (ExportAsFixedFormat) NO exporta los hipervinculos de
     celda al PDF en esta version. Se localiza el texto con pdfplumber y se agrega
-    una anotacion /Link con pypdf, en el mismo orden (arriba->abajo) que urls_en_orden.
+    una anotacion /Link con pypdf.
+
+    `urls_en_orden` es una lista de {"id": <id_caso>, "url": <link>} en el mismo
+    orden (arriba->abajo) en que aparecen las filas en el Excel.
+
+    BLINDAJE (F1): por cada region 'Ver evidencia' se detecta el ID del caso en
+    esa misma fila del PDF y se verifica que coincida con el ID esperado. Si algo
+    no cuadra (conteo distinto o ID que no coincide), NO se inyecta ese enlace y
+    se avisa: preferimos un enlace faltante y visible antes que uno equivocado.
     """
     if not urls_en_orden:
         return 0
@@ -190,9 +203,16 @@ def inyectar_hipervinculos_pdf(ruta_pdf, urls_en_orden, texto=TEXTO_LINK) -> int
     from pypdf import PdfReader, PdfWriter
     from pypdf.annotations import Link
 
+    # Compatibilidad: aceptar tanto [{"id","url"}] como una lista de urls sueltas.
+    esperados = []
+    for item in urls_en_orden:
+        if isinstance(item, dict):
+            esperados.append((str(item.get("id", "")), item["url"]))
+        else:
+            esperados.append((None, item))
+
     palabras = texto.split()
-    ultima = palabras[-1]
-    primera = palabras[0]
+    ultima, primera = palabras[-1], palabras[0]
 
     regiones = []
     with pdfplumber.open(str(ruta_pdf)) as pdf:
@@ -206,22 +226,44 @@ def inyectar_hipervinculos_pdf(ruta_pdf, urls_en_orden, texto=TEXTO_LINK) -> int
                     x0 = ini["x0"] if ini else w["x0"]
                     top = min(w["top"], ini["top"]) if ini else w["top"]
                     bottom = max(w["bottom"], ini["bottom"]) if ini else w["bottom"]
-                    regiones.append((pnum, x0, w["x1"], top, bottom, page.height))
+                    # ID del caso en la misma fila: token numerico mas a la izquierda.
+                    fila_ids = [v for v in words
+                                if abs(v["top"] - fila_top) < 4 and _ID_CASO.match(v["text"])]
+                    fila_ids.sort(key=lambda v: v["x0"])
+                    id_fila = fila_ids[0]["text"] if fila_ids else None
+                    regiones.append({"pnum": pnum, "x0": x0, "x1": w["x1"],
+                                     "top": top, "bottom": bottom, "H": page.height,
+                                     "id": id_fila})
 
-    regiones.sort(key=lambda r: (r[0], r[3]))  # pagina, luego de arriba a abajo
+    regiones.sort(key=lambda r: (r["pnum"], r["top"]))  # pagina, luego arriba->abajo
+
+    if len(regiones) != len(esperados):
+        print(f"  [AVISO] El PDF tiene {len(regiones)} celdas 'Ver evidencia' pero se "
+              f"esperaban {len(esperados)} enlaces. Se enlazan solo las filas cuyo "
+              f"ID coincide (para no enlazar evidencia equivocada).")
 
     reader = PdfReader(str(ruta_pdf))
     writer = PdfWriter()
     writer.append(reader)
 
-    inyectados = 0
-    for (pnum, x0, x1, top, bottom, H), url in zip(regiones, urls_en_orden):
-        rect = (x0 - 2, H - bottom - 2, x1 + 2, H - top + 2)
-        writer.add_annotation(page_number=pnum, annotation=Link(rect=rect, url=url))
+    inyectados = omitidos = 0
+    for reg, (id_esp, url) in zip(regiones, esperados):
+        # Verificacion de seguridad: el ID de la fila del PDF debe coincidir con
+        # el ID esperado. Si el PDF no expuso el ID, se acepta el orden.
+        if id_esp and reg["id"] and reg["id"] != id_esp:
+            print(f"  [AVISO] Fila con ID {reg['id']} no coincide con el esperado "
+                  f"{id_esp}; se omite ese enlace por seguridad.")
+            omitidos += 1
+            continue
+        rect = (reg["x0"] - 2, reg["H"] - reg["bottom"] - 2,
+                reg["x1"] + 2, reg["H"] - reg["top"] + 2)
+        writer.add_annotation(page_number=reg["pnum"], annotation=Link(rect=rect, url=url))
         inyectados += 1
 
     tmp = str(ruta_pdf) + ".tmp"
     with open(tmp, "wb") as f:
         writer.write(f)
     os.replace(tmp, str(ruta_pdf))
+    if omitidos:
+        print(f"  [AVISO] {omitidos} enlace(s) omitido(s) por no poder verificar la fila.")
     return inyectados

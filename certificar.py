@@ -96,11 +96,12 @@ def certificar(hu_id: str, modo_test: bool = False) -> dict:
         evidencia_counts[tc_id] = r["attachments"] + r["imagenes_discussion"]
         comentarios_txt[tc_id] = r.get("comentario_texto", "")
         detalle = f"    TC {tc['id']}: {r['attachments']} adj + {r['imagenes_discussion']} img"
-        # Evidencia del/los bug(s) del caso fallido
-        for bug in info_por_tc[tc_id]["bugs"]:
+        # Evidencia de TODOS los bug(s) del caso fallido, reunida en una sola
+        # carpeta '{tc_id}_BUG' (el primero limpia, los siguientes acumulan).
+        for i, bug in enumerate(info_por_tc[tc_id]["bugs"]):
             rb = em.descargar_evidencias_tc(
                 bug["id"], bug["title"], base_local,
-                nombre_carpeta=nombre_carpeta_bug(tc_id, bug["id"]))
+                nombre_carpeta=nombre_carpeta_bug(tc_id), limpiar=(i == 0))
             detalle += (f" | BUG {bug['id']}: {rb['attachments']} adj + "
                         f"{rb['imagenes_discussion']} img")
         print(detalle)

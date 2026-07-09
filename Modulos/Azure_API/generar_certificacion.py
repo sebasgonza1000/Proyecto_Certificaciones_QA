@@ -39,9 +39,9 @@ def filtrar_cerrados(test_cases: list) -> list:
     return [tc for tc in test_cases if str(tc.get("estado", "")).lower() in ESTADOS_CERRADOS]
 
 
-def nombre_carpeta_bug(tc_id, bug_id) -> str:
-    """Nombre de la carpeta de evidencia de un bug asociado a un caso."""
-    return limpiar_nombre(f"{tc_id}_BUG{bug_id}")
+def nombre_carpeta_bug(tc_id) -> str:
+    """Nombre de la carpeta que reune la evidencia de TODOS los bugs de un caso."""
+    return limpiar_nombre(f"{tc_id}_BUG")
 
 
 def analizar_bugs(cli: AzureDevOpsClient, cerrados: list) -> tuple:
@@ -81,13 +81,14 @@ def construir_secciones(cerrados: list, info_por_tc: dict,
         link_tc = links_por_carpeta.get(tc_id)
 
         if info["failed"]:
-            # ---- FALLO: fila en Seccion 2 con evidencia y datos del BUG ----
-            bug = info["bugs"][0]  # bug principal (evidencia enlazada a este)
-            carpeta_bug = nombre_carpeta_bug(tc_id, bug["id"])
+            # ---- FALLO: fila en Seccion 2 con la evidencia de TODOS sus bugs ----
+            # La evidencia de todos los bugs del caso se reune en una sola carpeta
+            # '{tc_id}_BUG', asi que un unico "Ver evidencia" la cubre completa.
+            carpeta_bug = nombre_carpeta_bug(tc_id)
             obs = "; ".join(f"{b['title']} (#{b['id']})" for b in info["bugs"])
             seccion2.append({
                 "id": tc_id, "title": tc["title"], "estado": ESTADO_FALLO,
-                "observaciones": obs, "observacion_link": bug["web_url"],
+                "observaciones": obs, "observacion_link": info["bugs"][0]["web_url"],
                 "evidencia_link": links_por_carpeta.get(carpeta_bug),
             })
             # ---- Re-ejecucion OK: fila en Seccion 3 con evidencia del caso ----

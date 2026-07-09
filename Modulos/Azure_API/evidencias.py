@@ -96,7 +96,8 @@ class EvidenceManager:
         return cand
 
     def descargar_evidencias_tc(self, tc_id, tc_title, carpeta_hu: Path,
-                                nombre_carpeta: str = None) -> dict:
+                                nombre_carpeta: str = None,
+                                limpiar: bool = True) -> dict:
         """
         Descarga toda la evidencia de un work item (Test Case o Bug).
 
@@ -115,7 +116,10 @@ class EvidenceManager:
         Observacion en la certificacion cuando el caso no tiene evidencia.
         """
         carpeta = Path(carpeta_hu) / limpiar_nombre(nombre_carpeta or str(tc_id))
-        if carpeta.exists():
+        # `limpiar=True` vacia la carpeta (evita duplicados _2, _3 al recertificar).
+        # `limpiar=False` acumula: sirve para juntar la evidencia de VARIOS bugs
+        # de un mismo caso en la misma carpeta '{tc_id}_BUG'.
+        if limpiar and carpeta.exists():
             for f in carpeta.iterdir():
                 if f.is_file():
                     f.unlink()

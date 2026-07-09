@@ -31,6 +31,10 @@ SCOPES = ["https://www.googleapis.com/auth/drive"]
 PROJECT_ROOT = Path(__file__).parent.parent.parent.resolve()
 MIME_FOLDER = "application/vnd.google-apps.folder"
 
+# Reintentos de la API de Google (execute(num_retries=...) aplica backoff
+# exponencial aleatorizado ante 5xx y limites de tasa).
+DRIVE_REINTENTOS = 3
+
 
 class DriveError(Exception):
     pass
@@ -83,7 +87,8 @@ class DriveClient:
             q += f" and '{parent_id}' in parents"
         res = self.service.files().list(
             q=q, spaces="drive", fields="files(id, name)",
-            supportsAllDrives=True, includeItemsFromAllDrives=True).execute()
+            supportsAllDrives=True, includeItemsFromAllDrives=True
+        ).execute(num_retries=DRIVE_REINTENTOS)
         archivos = res.get("files", [])
         return archivos[0]["id"] if archivos else None
 
@@ -96,7 +101,8 @@ class DriveClient:
         if parent_id:
             meta["parents"] = [parent_id]
         carpeta = self.service.files().create(
-            body=meta, fields="id", supportsAllDrives=True).execute()
+            body=meta, fields="id", supportsAllDrives=True
+        ).execute(num_retries=DRIVE_REINTENTOS)
         return carpeta["id"]
 
     def subir_archivo(self, ruta_local, parent_id, nombre=None):
@@ -106,7 +112,7 @@ class DriveClient:
         media = MediaFileUpload(str(ruta_local), resumable=True)
         archivo = self.service.files().create(
             body=meta, media_body=media, fields="id, webViewLink",
-            supportsAllDrives=True).execute()
+            supportsAllDrives=True).execute(num_retries=DRIVE_REINTENTOS)
         return archivo
 
     def link_carpeta(self, folder_id):
@@ -120,7 +126,7 @@ class DriveClient:
         res = self.service.files().list(
             q=q, spaces="drive", fields="files(id, name, mimeType, webViewLink)",
             supportsAllDrives=True, includeItemsFromAllDrives=True,
-            pageSize=100).execute()
+            pageSize=100).execute(num_retries=DRIVE_REINTENTOS)
         return res.get("files", [])
 
 

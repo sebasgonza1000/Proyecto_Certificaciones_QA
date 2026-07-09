@@ -215,13 +215,14 @@ def _escribir_fila_caso(ws, fila: int, caso: dict, urls_en_orden: list):
     if caso.get("estado"):
         ws.cell(row=fila, column=5).value = caso["estado"]   # E: Estado
 
-    # F: Evidencia (link clickable)
+    # F: Evidencia (link clickable). Guardamos tambien el ID del caso para poder
+    # verificar, al inyectar en el PDF, que cada enlace cae en la fila correcta.
     if caso.get("evidencia_link"):
         celda = ws.cell(row=fila, column=6)
         celda.value = TEXTO_LINK_EVIDENCIA
         celda.hyperlink = caso["evidencia_link"]
         celda.font = Font(color="0563C1", underline="single")
-        urls_en_orden.append(caso["evidencia_link"])
+        urls_en_orden.append({"id": str(caso["id"]), "url": caso["evidencia_link"]})
 
     # G (combinada G:I, maestra col 7): Observaciones
     if caso.get("observaciones") is not None:

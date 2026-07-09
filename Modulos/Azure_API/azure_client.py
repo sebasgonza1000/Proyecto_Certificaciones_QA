@@ -16,11 +16,17 @@ Self-test:
 """
 
 import os
+import time
 import base64
 from pathlib import Path
 
 import requests
 from dotenv import load_dotenv
+
+# Reintentos ante fallos transitorios de red / HTTP (429, 5xx)
+REINTENTOS = 3
+BACKOFF_BASE = 1.5            # espera = BACKOFF_BASE ** intento (1.5s, 2.25s, ...)
+HTTP_TRANSITORIOS = (429, 500, 502, 503, 504)
 
 # Relacion que vincula una HU con sus Test Cases en Azure DevOps
 REL_TEST_CASE = "Microsoft.VSTS.Common.TestedBy-Forward"
@@ -85,10 +91,33 @@ class AzureDevOpsClient:
     # ------------------------------------------------------------------
     # HTTP helper
     # ------------------------------------------------------------------
+    def _con_reintentos(self, hacer_peticion, descripcion):
+        """Ejecuta una peticion HTTP reintentando ante errores transitorios
+        (timeouts, cortes de red, HTTP 429/5xx) con backoff exponencial.
+
+        `hacer_peticion` es un callable sin argumentos que devuelve un Response.
+        """
+        for intento in range(1, REINTENTOS + 1):
+            try:
+                r = hacer_peticion()
+            except requests.exceptions.RequestException as e:
+                if intento < REINTENTOS:
+                    time.sleep(BACKOFF_BASE ** intento)
+                    continue
+                raise AzureDevOpsError(
+                    f"Error de red tras {REINTENTOS} intentos ({descripcion}): {e}")
+            if r.status_code in HTTP_TRANSITORIOS and intento < REINTENTOS:
+                time.sleep(BACKOFF_BASE ** intento)
+                continue
+            return r
+        return r
+
     def _get(self, url, params=None, stream=False):
         params = dict(params or {})
         params.setdefault("api-version", self.api_version)
-        r = self.session.get(url, params=params, timeout=60, stream=stream)
+        r = self._con_reintentos(
+            lambda: self.session.get(url, params=params, timeout=60, stream=stream),
+            f"GET {url}")
         if r.status_code in (401, 203):
             raise AzureDevOpsError(
                 "Autenticacion fallida (PAT invalido/expirado o sin permisos).")
@@ -101,7 +130,10 @@ class AzureDevOpsClient:
         tenga permiso de escritura sobre work items."""
         params = dict(params or {})
         params.setdefault("api-version", self.api_version)
-        r = self.session.request(method, url, params=params, json=json_body, timeout=60)
+        r = self._con_reintentos(
+            lambda: self.session.request(method, url, params=params,
+                                         json=json_body, timeout=60),
+            f"{method} {url}")
         if r.status_code in (401, 203):
             raise AzureDevOpsError(
                 "Autenticacion fallida o el PAT no tiene permiso de ESCRITURA "
