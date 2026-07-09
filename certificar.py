@@ -35,8 +35,9 @@ for _p in (PROJECT_ROOT,
 from config_paths import EVIDENCIAS_ROOT, DATA_ROOT
 from azure_client import AzureDevOpsClient
 from evidencias import EvidenceManager
-from generar_certificacion import generar, filtrar_cerrados
-from subir_evidencias import DriveUploader, escribir_links_en_excel, inyectar_hipervinculos_pdf
+from generar_certificacion import (generar, filtrar_cerrados, analizar_bugs,
+                                   construir_secciones, nombre_carpeta_bug)
+from subir_evidencias import DriveUploader, inyectar_hipervinculos_pdf
 from videos_largos import fusionar_videos_en_staging, comentar_videos_en_azure
 import convertir_a_pdf as cpdf
 
@@ -56,8 +57,8 @@ def certificar(hu_id: str, modo_test: bool = False) -> dict:
 
     cli = AzureDevOpsClient()
 
-    # 1. Consultar HU + Test Cases
-    _paso(1, total, "Consultando HU y Test Cases en Azure DevOps...")
+    # 1. Consultar HU + Test Cases + analizar bugs vinculados
+    _paso(1, total, "Consultando HU, Test Cases y bugs en Azure DevOps...")
     hu = cli.get_hu_completa(hu_id)
     cerrados = filtrar_cerrados(hu["test_cases"])
     print(f"  {hu['title'][:55]}")
@@ -67,16 +68,42 @@ def certificar(hu_id: str, modo_test: bool = False) -> dict:
         print("  ERROR: No hay Test Cases cerrados; no se puede certificar.")
         return {"ok": False, "motivo": "sin_tcs_cerrados", "hu": hu_id}
 
-    # 2. Descargar evidencias de los TCs cerrados
+    info_por_tc, bugs_abiertos = analizar_bugs(cli, cerrados)
+    n_fallidos = sum(1 for v in info_por_tc.values() if v["failed"])
+    print(f"  Casos con bug relacionado: {n_fallidos}")
+
+    # Si hay bugs ABIERTOS, la HU no esta lista: no se genera la certificacion.
+    if bugs_abiertos:
+        print("\n  ERROR: Hay bugs ABIERTOS (sin cerrar) relacionados. La HU no esta")
+        print("         lista para certificar. Bugs pendientes:")
+        for tc_id, b in bugs_abiertos:
+            print(f"           - TC {tc_id} -> BUG {b['id']} [{b['estado']}] {b['title'][:50]}")
+        return {"ok": False, "motivo": "bugs_abiertos", "hu": hu_id,
+                "bugs_abiertos": [(t, b["id"]) for t, b in bugs_abiertos]}
+
+    # 2. Descargar evidencias (de cada TC y, en los fallidos, de su bug)
     _paso(2, total, "Descargando evidencias (Attachments + Discussion)...")
     em = EvidenceManager(cli)
     base_local = Path(EVIDENCIAS_ROOT) / f"Evidencias HU{hu_id}"
     total_adj = total_img = 0
+    evidencia_counts = {}
+    comentarios_txt = {}
     for tc in cerrados:
+        tc_id = str(tc["id"])
         r = em.descargar_evidencias_tc(tc["id"], tc["title"], base_local)
         total_adj += r["attachments"]
         total_img += r["imagenes_discussion"]
-        print(f"    TC {tc['id']}: {r['attachments']} adj + {r['imagenes_discussion']} img")
+        evidencia_counts[tc_id] = r["attachments"] + r["imagenes_discussion"]
+        comentarios_txt[tc_id] = r.get("comentario_texto", "")
+        detalle = f"    TC {tc['id']}: {r['attachments']} adj + {r['imagenes_discussion']} img"
+        # Evidencia del/los bug(s) del caso fallido
+        for bug in info_por_tc[tc_id]["bugs"]:
+            rb = em.descargar_evidencias_tc(
+                bug["id"], bug["title"], base_local,
+                nombre_carpeta=nombre_carpeta_bug(tc_id, bug["id"]))
+            detalle += (f" | BUG {bug['id']}: {rb['attachments']} adj + "
+                        f"{rb['imagenes_discussion']} img")
+        print(detalle)
     print(f"  Local: {base_local}")
 
     # 2b. Fusionar videos largos del buzon en el staging (si los hay)
@@ -88,11 +115,10 @@ def certificar(hu_id: str, modo_test: bool = False) -> dict:
     # 3. Subir evidencias a Drive
     _paso(3, total, "Subiendo evidencias a Google Drive...")
     hu_drive = dict(hu)
-    hu_drive["test_cases"] = cerrados
     hu_drive["id"] = f"{hu_id}{sufijo}"
     up = DriveUploader()
     res = up.subir_evidencias_hu(hu_drive, base_local)
-    links = res["links_por_tc"]
+    links = res["links_por_carpeta"]
 
     # 3b. Publicar en Azure el link de Drive de cada video largo (Discussion)
     if videos_por_tc:
@@ -100,17 +126,19 @@ def certificar(hu_id: str, modo_test: bool = False) -> dict:
         comentar_videos_en_azure(cli, videos_por_tc, res["links_archivos_por_tc"],
                                  modo_test=modo_test)
 
-    # 4. Generar Excel de certificacion
+    # 4. Generar Excel de certificacion (2 secciones: Resultado + Re ejecucion)
     _paso(4, total, "Generando Excel de certificacion...")
-    rgen = generar(hu_id, cli=cli, hu=hu)
+    secciones = construir_secciones(cerrados, info_por_tc, evidencia_counts,
+                                    comentarios_txt, links)
+    rgen = generar(hu_id, cli=cli, hu=hu, cerrados=cerrados, secciones=secciones)
     if not rgen.get("ok"):
         return rgen
     xlsx = Path(rgen["archivo"])
 
-    # 5. Escribir links de Drive en el Excel
-    _paso(5, total, "Escribiendo links de evidencia en el Excel...")
-    n_links, urls = escribir_links_en_excel(xlsx, links)
-    print(f"  Links escritos: {n_links}")
+    # 5. (los links de evidencia ya se escribieron al generar el Excel)
+    _paso(5, total, "Links de evidencia escritos en el Excel...")
+    urls = rgen["urls"]
+    print(f"  Links escritos: {len(urls)}")
 
     # 6. Exportar a PDF
     _paso(6, total, "Exportando a PDF...")
@@ -137,6 +165,7 @@ def certificar(hu_id: str, modo_test: bool = False) -> dict:
         "modulo": hu["modulo_balu"],
         "tcs_totales": len(hu["test_cases"]),
         "tcs_certificados": len(cerrados),
+        "tcs_con_bug": n_fallidos,
         "evidencias_attachments": total_adj,
         "evidencias_discussion": total_img,
         "carpeta_evidencias_drive": res["hu_folder"],
@@ -153,7 +182,7 @@ def certificar(hu_id: str, modo_test: bool = False) -> dict:
     print("\n" + "=" * 70)
     print(f"   CERTIFICACION HU{hu_id} COMPLETADA")
     print("=" * 70)
-    print(f"  Test Cases certificados : {len(cerrados)}")
+    print(f"  Test Cases certificados : {len(cerrados)} ({n_fallidos} con bug -> re ejecucion)")
     print(f"  Evidencias subidas      : {total_adj} adj + {total_img} img")
     print(f"  Carpeta evidencias Drive: {res['hu_folder']}")
     print(f"  PDF en Drive            : {pdf_link}")

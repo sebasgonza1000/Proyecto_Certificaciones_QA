@@ -41,6 +41,25 @@ def limpiar_nombre(nombre: str, max_len: int = 150) -> str:
     return limpio[:max_len] or "sin_nombre"
 
 
+def html_a_texto(html_str: str) -> str:
+    """Convierte el HTML de un comentario/Discussion de Azure a texto plano legible.
+
+    Quita todas las etiquetas (no queremos codigo HTML), convierte los saltos de
+    linea (<br>, </p>, </div>, <li>) en saltos reales y desescapa entidades.
+    """
+    if not html_str:
+        return ""
+    s = html_str
+    s = re.sub(r"(?i)<br\s*/?>", "\n", s)
+    s = re.sub(r"(?i)</(p|div|li|tr|h[1-6])>", "\n", s)
+    s = re.sub(r"(?i)<li[^>]*>", "• ", s)   # vinetas
+    s = re.sub(r"<[^>]+>", "", s)                # resto de etiquetas
+    s = html.unescape(s)
+    lineas = [ln.strip() for ln in s.splitlines()]
+    lineas = [ln for ln in lineas if ln]         # descartar lineas vacias
+    return "\n".join(lineas)
+
+
 def _extension_de_url(url: str, default: str = ".png") -> str:
     """Intenta deducir la extension del archivo embebido (param fileName=...)."""
     q = parse_qs(urlparse(url).query)
@@ -76,19 +95,26 @@ class EvidenceManager:
         usados.add(cand)
         return cand
 
-    def descargar_evidencias_tc(self, tc_id, tc_title, carpeta_hu: Path) -> dict:
+    def descargar_evidencias_tc(self, tc_id, tc_title, carpeta_hu: Path,
+                                nombre_carpeta: str = None) -> dict:
         """
-        Descarga toda la evidencia de un Test Case.
+        Descarga toda la evidencia de un work item (Test Case o Bug).
 
         Convencion:
-          - La carpeta del TC se nombra con el ID del caso (ej. '426327').
-          - Cada archivo de evidencia se nombra con el NOMBRE del caso de prueba
-            (CP_HU..._Nombre), agregando _2, _3... si hay varios.
+          - La carpeta se nombra con el ID del caso (ej. '426327'), salvo que se
+            pase `nombre_carpeta` (usado para las carpetas de evidencia de Bug,
+            ej. '466360_BUG466518').
+          - Cada archivo de evidencia se nombra con el NOMBRE del work item,
+            agregando _2, _3... si hay varios.
 
-        La carpeta del TC se limpia al inicio para que una recertificacion no
-        acumule copias duplicadas (_2, _3...) de la misma evidencia.
+        La carpeta se limpia al inicio para que una recertificacion no acumule
+        copias duplicadas (_2, _3...) de la misma evidencia.
+
+        Devuelve, ademas de los conteos, `comentario_texto`: el texto plano
+        (sin HTML) de todos los comentarios del Discussion, para usarlo como
+        Observacion en la certificacion cuando el caso no tiene evidencia.
         """
-        carpeta = Path(carpeta_hu) / limpiar_nombre(str(tc_id))  # carpeta = ID del caso
+        carpeta = Path(carpeta_hu) / limpiar_nombre(nombre_carpeta or str(tc_id))
         if carpeta.exists():
             for f in carpeta.iterdir():
                 if f.is_file():
@@ -98,7 +124,8 @@ class EvidenceManager:
         usados = set()
 
         resumen = {"tc": tc_id, "titulo": tc_title, "attachments": 0,
-                   "imagenes_discussion": 0, "comentarios": 0, "errores": []}
+                   "imagenes_discussion": 0, "comentarios": 0,
+                   "comentario_texto": "", "errores": []}
 
         # 1. Attachments del Test Case
         wi = self.cli.get_work_item(tc_id, expand="relations")
@@ -114,6 +141,7 @@ class EvidenceManager:
         # 2. Discussion: comentarios + imagenes embebidas
         comentarios = self.cli.get_comments(tc_id)
         resumen["comentarios"] = len(comentarios)
+        resumen["comentario_texto"] = self._texto_comentarios(comentarios)
         imgs = self._imagenes_de_comentarios(comentarios)
         for url in imgs:
             destino = carpeta / self._nombre_unico(
@@ -124,22 +152,36 @@ class EvidenceManager:
             except Exception as e:
                 resumen["errores"].append(f"img discussion: {e}")
 
-        # 3. Texto del Discussion como evidencia escrita (con el nombre del caso)
+        # 3. Texto del Discussion como evidencia escrita, en TEXTO PLANO (sin HTML)
         if comentarios:
             self._guardar_discussion(carpeta, base_nombre, tc_id, tc_title, comentarios)
 
         return resumen
 
     @staticmethod
-    def _guardar_discussion(carpeta: Path, base_nombre, tc_id, tc_title, comentarios):
-        partes = [f"<h2>{html.escape(str(tc_title))} (TC {tc_id})</h2>"]
+    def _texto_comentarios(comentarios) -> str:
+        """Une el texto plano (sin HTML) de todos los comentarios del Discussion."""
+        partes = []
         for c in comentarios:
-            partes.append(
-                f"<hr><p><b>{html.escape(c.get('autor',''))}</b> "
-                f"&mdash; {html.escape(c.get('fecha',''))}</p>{c.get('texto','')}")
-        (carpeta / f"{base_nombre}_discussion.html").write_text(
-            "<html><meta charset='utf-8'><body>" + "".join(partes) + "</body></html>",
-            encoding="utf-8")
+            txt = html_a_texto(c.get("texto", ""))
+            if txt:
+                partes.append(txt)
+        return "\n".join(partes).strip()
+
+    @staticmethod
+    def _guardar_discussion(carpeta: Path, base_nombre, tc_id, tc_title, comentarios):
+        """Guarda el Discussion como TEXTO PLANO legible (.txt), no HTML."""
+        lineas = [f"{tc_title} (ID {tc_id})", "=" * 60, ""]
+        for c in comentarios:
+            autor = c.get("autor", "")
+            fecha = c.get("fecha", "")
+            texto = html_a_texto(c.get("texto", ""))
+            lineas.append(f"- {autor}  ({fecha})")
+            if texto:
+                lineas.append(texto)
+            lineas.append("")
+        (carpeta / f"{base_nombre}_discussion.txt").write_text(
+            "\n".join(lineas), encoding="utf-8")
 
     def descargar_evidencias_hu(self, hu_id, base_dir: Path = None) -> dict:
         """Descarga la evidencia de todos los Test Cases de una HU."""

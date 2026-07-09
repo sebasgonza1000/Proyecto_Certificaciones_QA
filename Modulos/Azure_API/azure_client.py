@@ -26,6 +26,17 @@ from dotenv import load_dotenv
 REL_TEST_CASE = "Microsoft.VSTS.Common.TestedBy-Forward"
 REL_ATTACHMENT = "AttachedFile"
 
+# Estados en los que un Bug se considera RESUELTO/ARREGLADO (el caso se pudo
+# re-ejecutar con exito). Cualquier otro estado = bug ABIERTO -> la HU no esta
+# lista para certificar. Ajustable segun el workflow de Azure del equipo.
+ESTADOS_BUG_CERRADO = ("cerrado", "closed", "done")
+
+
+def bug_cerrado(estado: str) -> bool:
+    """True si el estado del bug indica que ya fue resuelto/cerrado."""
+    e = (estado or "").lower()
+    return any(k in e for k in ESTADOS_BUG_CERRADO)
+
 # Mapeo modulo Balu -> carpeta (mismo criterio que cert_excel)
 def carpeta_modulo(modulo_balu: str) -> str:
     m = (modulo_balu or "").lower()
@@ -157,6 +168,45 @@ class AzureDevOpsClient:
         # Ordenar por id para estabilidad
         resultado.sort(key=lambda t: int(t["id"]))
         return resultado
+
+    def web_url(self, wid) -> str:
+        """URL de la pagina web (editor) de un work item, para enlazar el bug."""
+        from urllib.parse import quote
+        return f"{self.base}/{quote(self.project)}/_workitems/edit/{wid}"
+
+    def get_bugs_de_tc(self, tc_work_item) -> list:
+        """Devuelve los Bugs vinculados a un Test Case por CUALQUIER relacion
+        (Related, Parent/Child, etc.). No depende del nombre del bug.
+
+        Cada bug: {id, title, estado, cerrado(bool), web_url}.
+        """
+        ids = []
+        for r in tc_work_item.get("relations", []):
+            url = r.get("url", "")
+            # Solo relaciones a otros work items (excluye attachments, etc.)
+            if "/_apis/wit/workitems/" in url.lower():
+                try:
+                    ids.append(int(url.rstrip("/").split("/")[-1]))
+                except ValueError:
+                    pass
+        if not ids:
+            return []
+        items = self.get_work_items_batch(ids, fields=[
+            "System.Id", "System.WorkItemType", "System.State", "System.Title"])
+        bugs = []
+        for it in items:
+            f = it.get("fields", {})
+            if f.get("System.WorkItemType") == "Bug":
+                estado = f.get("System.State", "")
+                bugs.append({
+                    "id": str(it.get("id")),
+                    "title": f.get("System.Title", ""),
+                    "estado": estado,
+                    "cerrado": bug_cerrado(estado),
+                    "web_url": self.web_url(it.get("id")),
+                })
+        bugs.sort(key=lambda b: int(b["id"]))
+        return bugs
 
     def get_attachments(self, work_item) -> list:
         """Lista de attachments {name, url} del work item."""

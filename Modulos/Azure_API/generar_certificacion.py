@@ -24,53 +24,133 @@ for p in (PROJECT_ROOT, PROJECT_ROOT / "Modulos" / "Certificaciones"):
 from config_paths import FORMATO_OFICIAL, CERTIFICACIONES_ROOT
 from azure_client import AzureDevOpsClient
 from cert_excel import copiar_formato, llenar_certificacion
+from evidencias import limpiar_nombre
 
 # Estados que se consideran "cerrado" (incluidos en la certificacion)
 ESTADOS_CERRADOS = {"closed", "cerrado", "done"}
+
+# Estado y observacion por defecto
+ESTADO_PASO = "Paso"
+ESTADO_FALLO = "Falló"
+OBS_DEFECTO = "N/A"
 
 
 def filtrar_cerrados(test_cases: list) -> list:
     return [tc for tc in test_cases if str(tc.get("estado", "")).lower() in ESTADOS_CERRADOS]
 
 
-def generar(hu_id, cli: AzureDevOpsClient = None, base_dir: Path = None, hu: dict = None) -> dict:
-    """Genera la certificacion de una HU. Devuelve un dict con el resultado.
+def nombre_carpeta_bug(tc_id, bug_id) -> str:
+    """Nombre de la carpeta de evidencia de un bug asociado a un caso."""
+    return limpiar_nombre(f"{tc_id}_BUG{bug_id}")
 
-    Si se pasa `hu` (ya consultada), evita una llamada extra a Azure.
+
+def analizar_bugs(cli: AzureDevOpsClient, cerrados: list) -> tuple:
+    """Para cada Test Case cerrado, busca los Bugs vinculados (cualquier relacion).
+
+    Devuelve (info_por_tc, bugs_abiertos):
+      - info_por_tc[tc_id] = {"bugs": [ {id,title,estado,cerrado,web_url}... ],
+                              "failed": bool}   (failed = tiene al menos un bug)
+      - bugs_abiertos = [ (tc_id, bug) ... ]  bugs vinculados que NO estan cerrados.
+    """
+    info_por_tc = {}
+    bugs_abiertos = []
+    for tc in cerrados:
+        wi = cli.get_work_item(tc["id"], expand="relations")
+        bugs = cli.get_bugs_de_tc(wi)
+        info_por_tc[str(tc["id"])] = {"bugs": bugs, "failed": bool(bugs)}
+        for b in bugs:
+            if not b["cerrado"]:
+                bugs_abiertos.append((str(tc["id"]), b))
+    return info_por_tc, bugs_abiertos
+
+
+def construir_secciones(cerrados: list, info_por_tc: dict,
+                        evidencia_counts: dict, comentarios_txt: dict,
+                        links_por_carpeta: dict) -> dict:
+    """Arma las filas de la Seccion 2 (Resultado) y Seccion 3 (Re ejecucion).
+
+    - evidencia_counts[tc_id] = # de archivos de evidencia del caso.
+    - comentarios_txt[tc_id]  = texto plano del Discussion del caso.
+    - links_por_carpeta[nombre_carpeta] = url de la carpeta de Drive.
+    """
+    seccion2, seccion3 = [], []
+
+    for tc in cerrados:
+        tc_id = str(tc["id"])
+        info = info_por_tc.get(tc_id, {"bugs": [], "failed": False})
+        link_tc = links_por_carpeta.get(tc_id)
+
+        if info["failed"]:
+            # ---- FALLO: fila en Seccion 2 con evidencia y datos del BUG ----
+            bug = info["bugs"][0]  # bug principal (evidencia enlazada a este)
+            carpeta_bug = nombre_carpeta_bug(tc_id, bug["id"])
+            obs = "; ".join(f"{b['title']} (#{b['id']})" for b in info["bugs"])
+            seccion2.append({
+                "id": tc_id, "title": tc["title"], "estado": ESTADO_FALLO,
+                "observaciones": obs, "observacion_link": bug["web_url"],
+                "evidencia_link": links_por_carpeta.get(carpeta_bug),
+            })
+            # ---- Re-ejecucion OK: fila en Seccion 3 con evidencia del caso ----
+            seccion3.append({
+                "id": tc_id, "title": tc["title"], "estado": ESTADO_PASO,
+                "observaciones": OBS_DEFECTO, "observacion_link": None,
+                "evidencia_link": link_tc,
+            })
+        else:
+            # ---- PASO: fila en Seccion 2 ----
+            tiene_evidencia = evidencia_counts.get(tc_id, 0) > 0
+            if tiene_evidencia:
+                obs = OBS_DEFECTO
+                evid = link_tc
+            else:
+                # Sin evidencia (p.ej. caso deprecado/obsoleto): dejar el comentario
+                comentario = (comentarios_txt.get(tc_id) or "").strip()
+                obs = comentario or OBS_DEFECTO
+                evid = None
+            seccion2.append({
+                "id": tc_id, "title": tc["title"], "estado": ESTADO_PASO,
+                "observaciones": obs, "observacion_link": None,
+                "evidencia_link": evid,
+            })
+
+    return {"seccion2": seccion2, "seccion3": seccion3}
+
+
+def generar(hu_id, cli: AzureDevOpsClient = None, hu: dict = None,
+            cerrados: list = None, secciones: dict = None,
+            base_dir: Path = None) -> dict:
+    """Genera la certificacion de una HU en Excel a partir de las `secciones` ya
+    construidas (Seccion 2 Resultado + Seccion 3 Re ejecucion).
+
+    Devuelve un dict con 'ok', 'archivo' y 'urls' (links de evidencia en orden,
+    para inyectar en el PDF).
     """
     cli = cli or AzureDevOpsClient()
     if hu is None:
         hu = cli.get_hu_completa(hu_id)
-
-    todos = hu["test_cases"]
-    cerrados = filtrar_cerrados(todos)
-
-    print(f"\n  HU{hu_id} | {hu['title'][:55]}")
-    print(f"  Modulo: {hu['modulo_balu']} ({hu['carpeta']}) | Aprobador: {hu['aprobador_qa'].split('<')[0].strip()}")
-    print(f"  Test Cases: {len(todos)} totales -> {len(cerrados)} cerrados (incluidos)")
+    if cerrados is None:
+        cerrados = filtrar_cerrados(hu["test_cases"])
 
     if not cerrados:
         print("  ADVERTENCIA: La HU no tiene Test Cases en estado cerrado. No se genera.")
         return {"ok": False, "motivo": "sin_tcs_cerrados", "hu": hu_id}
 
+    if secciones is None:
+        # Sin analisis de bugs/evidencia: todos como 'Paso' sin links.
+        secciones = construir_secciones(
+            cerrados, {tc["id"]: {"bugs": [], "failed": False} for tc in cerrados},
+            {}, {}, {})
+
     # El sprint de la certificacion es el de los Test Cases (mas especifico que
     # el de la HU, p.ej. '368 - GAL\\Sprint 50').
     sprint_tc = next((tc["sprint"] for tc in cerrados if tc.get("sprint")), hu["sprint"])
-
-    # Mapear al formato que espera cert_excel.
-    # Estado fijo 'Paso' y Observaciones 'N/A' (convencion de la certificacion).
     hu_data = {
         "id": hu["id"],
         "iteration_path": sprint_tc,
         "modulo_balu": hu["modulo_balu"],
         "aprobador_qa": hu["aprobador_qa"],
-        "test_cases": [
-            {"id": tc["id"], "title": tc["title"], "estado": "Paso", "observaciones": "N/A"}
-            for tc in cerrados
-        ],
     }
 
-    # Ruta destino
     base = Path(base_dir or CERTIFICACIONES_ROOT) / hu["carpeta"]
     base.mkdir(parents=True, exist_ok=True)
     destino = base / f"Certificacion_QA_{hu_id}.xlsx"
@@ -78,17 +158,20 @@ def generar(hu_id, cli: AzureDevOpsClient = None, base_dir: Path = None, hu: dic
     print(f"  Generando: {destino}")
     if not copiar_formato(FORMATO_OFICIAL, destino):
         return {"ok": False, "motivo": "error_copia", "hu": hu_id}
-    if not llenar_certificacion(destino, hu_data, verbose=True):
+    ok, urls = llenar_certificacion(destino, hu_data, secciones, verbose=True)
+    if not ok:
         return {"ok": False, "motivo": "error_llenado", "hu": hu_id}
 
-    print(f"  [OK] Certificacion creada con {len(cerrados)} Test Cases cerrados.")
-    return {"ok": True, "hu": hu_id, "archivo": str(destino),
-            "tcs_incluidos": len(cerrados), "tcs_totales": len(todos)}
+    n_fallidos = len(secciones.get("seccion3", []))
+    print(f"  [OK] Certificacion creada: {len(cerrados)} casos "
+          f"({n_fallidos} con bug -> re ejecucion).")
+    return {"ok": True, "hu": hu_id, "archivo": str(destino), "urls": urls,
+            "tcs_incluidos": len(cerrados)}
 
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:
-        print("Uso: py generar_certificacion.py <ID_HU>")
+        print("Uso: py generar_certificacion.py <ID_HU>  (usa certificar.py para el flujo completo)")
         sys.exit(1)
     r = generar(sys.argv[1])
     print("\nResultado:", r)

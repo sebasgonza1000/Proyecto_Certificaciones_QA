@@ -68,32 +68,34 @@ class DriveUploader:
     # ------------------------------------------------------------------
     def subir_evidencias_hu(self, hu, base_local: Path) -> dict:
         """
-        Sube las evidencias locales de cada Test Case.
-        `hu` es el dict de AzureClient.get_hu_completa (usa id, modulo_balu, test_cases).
+        Sube TODAS las subcarpetas de evidencia de la HU (una por Test Case y,
+        cuando aplica, una por Bug: '{tc_id}_BUG{bug_id}').
+
+        `hu` es el dict de AzureClient.get_hu_completa (usa id, modulo_balu).
         `base_local` es la carpeta 'Evidencias HU{id}' generada por EvidenceManager.
 
-        Devuelve la url de la carpeta de HU, {tc_id: url_carpeta_cp} y, por TC,
-        el link directo de cada archivo subido {tc_id: {nombre_archivo: url}}
-        (este ultimo se usa para enlazar el video largo en el Discussion de Azure).
+        Devuelve la url de la carpeta de HU, {nombre_carpeta: url_carpeta} y, por
+        carpeta, el link directo de cada archivo subido {nombre_carpeta: {archivo: url}}
+        (esto ultimo se usa para enlazar el video largo en el Discussion de Azure;
+        las carpetas de TC siguen nombradas con el id del caso, asi que sigue
+        funcionando igual).
         """
         base_local = Path(base_local)
         hu_folder_id = self.carpeta_evidencias_hu(hu["modulo_balu"], hu["id"])
         print(f"  Carpeta HU en Drive: {self.d.link_carpeta(hu_folder_id)}")
 
-        links_por_tc = {}
-        links_archivos_por_tc = {}
-        from evidencias import limpiar_nombre  # reutiliza el sanitizador
+        links_por_carpeta = {}
+        links_archivos_por_carpeta = {}
 
-        for tc in hu["test_cases"]:
-            # La carpeta local y la de Drive se nombran con el ID del caso
-            carpeta_local = base_local / limpiar_nombre(str(tc["id"]))
-            if not carpeta_local.is_dir():
-                continue
+        carpetas = sorted([d for d in base_local.iterdir() if d.is_dir()],
+                          key=lambda p: p.name)
+        for carpeta_local in carpetas:
+            nombre = carpeta_local.name
             archivos = [f for f in carpeta_local.iterdir() if f.is_file()]
             if not archivos:
                 continue
 
-            cp_id = self.d.crear_carpeta(str(tc["id"]), hu_folder_id)
+            cp_id = self.d.crear_carpeta(nombre, hu_folder_id)
             # Archivos ya presentes en la carpeta de Drive (para no duplicar al
             # recertificar: Drive no reemplaza por nombre, crea una copia nueva).
             existentes = {f["name"]: f for f in self.d.listar(cp_id)}
@@ -110,15 +112,19 @@ class DriveUploader:
                 info = self.d.subir_archivo(archivo, cp_id)
                 archivos_links[archivo.name] = info.get("webViewLink")
                 n_subidos += 1
-            links_por_tc[str(tc["id"])] = self.d.link_carpeta(cp_id)
-            links_archivos_por_tc[str(tc["id"])] = archivos_links
-            print(f"    TC {tc['id']}: {n_subidos} subidos"
+            links_por_carpeta[nombre] = self.d.link_carpeta(cp_id)
+            links_archivos_por_carpeta[nombre] = archivos_links
+            print(f"    {nombre}: {n_subidos} subidos"
                   + (f", {n_omitidos} ya existian" if n_omitidos else "")
                   + f" -> {self.d.link_carpeta(cp_id)}")
 
         return {"hu_folder": self.d.link_carpeta(hu_folder_id),
-                "links_por_tc": links_por_tc,
-                "links_archivos_por_tc": links_archivos_por_tc}
+                "links_por_carpeta": links_por_carpeta,
+                "links_archivos_por_carpeta": links_archivos_por_carpeta,
+                # Alias de compatibilidad (videos largos usan estos nombres;
+                # las carpetas de TC estan nombradas con el id del caso):
+                "links_por_tc": links_por_carpeta,
+                "links_archivos_por_tc": links_archivos_por_carpeta}
 
     def subir_certificacion(self, modulo_balu, ruta_local) -> dict:
         """Sube el xlsx/pdf de certificacion a la carpeta Certificaciones del modulo."""
