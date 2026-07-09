@@ -19,7 +19,8 @@ from config_paths import (
     CERTIFICACIONES_ROOT,
     PDF_ROOT,
     EVIDENCIAS_ROOT,
-    CSV_PATH,
+    VIDEOS_LARGOS_ROOT,
+    FORMATO_OFICIAL,
     LOGS_DIR
 )
 
@@ -53,6 +54,7 @@ carpetas_datos = [
     ("Certificaciones", CERTIFICACIONES_ROOT),
     ("Certificaciones_PDF", PDF_ROOT),
     ("Evidencias", EVIDENCIAS_ROOT),
+    ("Videos_Largos", VIDEOS_LARGOS_ROOT),
 ]
 
 for nombre, ruta in carpetas_datos:
@@ -67,7 +69,7 @@ print("ARCHIVOS IMPORTANTES:")
 print("-" * 80)
 
 archivos = [
-    ("CSV de datos", CSV_PATH),
+    ("Plantilla oficial (Formato Oficial.xlsx)", FORMATO_OFICIAL),
     ("Logs", LOGS_DIR),
 ]
 
