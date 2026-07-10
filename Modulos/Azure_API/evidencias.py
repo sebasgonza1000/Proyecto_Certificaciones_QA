@@ -23,15 +23,19 @@ import html
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
 
-# Permitir ejecutar como script: agregar raiz al path
+# Permitir ejecutar como script: agregar raiz al path (+ Drive_API, para poder
+# descargar archivos referenciados por link en el Discussion).
 PROJECT_ROOT = Path(__file__).parent.parent.parent.resolve()
-if str(PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(PROJECT_ROOT))
+for _p in (PROJECT_ROOT, PROJECT_ROOT / "Modulos" / "Drive_API"):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
 
 from config_paths import EVIDENCIAS_ROOT
 from azure_client import AzureDevOpsClient
+from drive_client import DriveClient, extraer_id_drive, GOOGLE_EXPORT
 
 _INVALIDOS = r'[<>:"/\\|?*]'
+_DRIVE_LINK_RE = re.compile(r'https?://(?:drive|docs)\.google\.com/[^\s"<>]+', re.IGNORECASE)
 
 
 def limpiar_nombre(nombre: str, max_len: int = 150) -> str:
@@ -50,6 +54,17 @@ def html_a_texto(html_str: str) -> str:
     if not html_str:
         return ""
     s = html_str
+
+    # Preservar el URL real de los hipervinculos ANTES de quitar las etiquetas:
+    # si no, '<a href="URL">texto</a>' se convierte solo en "texto" y el link
+    # (p.ej. una evidencia pegada como link de Drive) se pierde por completo.
+    def _preservar_link(m):
+        href, texto = html.unescape(m.group(1)), m.group(2).strip()
+        if not href or href in texto:
+            return texto
+        return f"{texto} ({href})" if texto else href
+    s = re.sub(r'(?is)<a[^>]+href="([^"]*)"[^>]*>(.*?)</a>', _preservar_link, s)
+
     s = re.sub(r"(?i)<br\s*/?>", "\n", s)
     s = re.sub(r"(?i)</(p|div|li|tr|h[1-6])>", "\n", s)
     s = re.sub(r"(?i)<li[^>]*>", "• ", s)   # vinetas
@@ -69,9 +84,28 @@ def _extension_de_url(url: str, default: str = ".png") -> str:
     return default
 
 
+def _extension_para_drive(mime_type: str, nombre: str, default: str = ".bin") -> str:
+    """Extension del archivo que se va a descargar de Drive: si es nativo de
+    Google (Doc/Sheet/Slide) usa la del formato de exportacion (PDF/XLSX);
+    si no, la extension original del nombre en Drive."""
+    export = GOOGLE_EXPORT.get(mime_type)
+    if export:
+        return export[1]
+    return Path(nombre or "").suffix or default
+
+
 class EvidenceManager:
     def __init__(self, client: AzureDevOpsClient = None):
         self.cli = client or AzureDevOpsClient()
+        self._drive = None
+
+    @property
+    def drive(self) -> DriveClient:
+        """DriveClient perezoso: solo se autentica si de verdad hay un link de
+        Drive que descargar (evita pedir OAuth cuando no hace falta)."""
+        if self._drive is None:
+            self._drive = DriveClient()
+        return self._drive
 
     def _imagenes_de_comentarios(self, comentarios) -> list:
         """Extrae las URLs de imagenes embebidas (<img src=...>) en el Discussion."""
@@ -81,6 +115,18 @@ class EvidenceManager:
                 src = html.unescape(src)
                 if "/_apis/wit/attachments/" in src:
                     urls.append(src)
+        return urls
+
+    def _links_drive_de_comentarios(self, comentarios) -> list:
+        """Extrae los links a drive.google.com / docs.google.com del Discussion
+        (evidencia pegada como enlace en vez de adjunto nativo de Azure)."""
+        urls, vistos = [], set()
+        for c in comentarios:
+            for m in _DRIVE_LINK_RE.finditer(c.get("texto", "")):
+                url = html.unescape(m.group(0).rstrip('.,;:)"\''))
+                if url not in vistos:
+                    vistos.add(url)
+                    urls.append(url)
         return urls
 
     @staticmethod
@@ -155,6 +201,25 @@ class EvidenceManager:
                 resumen["imagenes_discussion"] += 1
             except Exception as e:
                 resumen["errores"].append(f"img discussion: {e}")
+
+        # 2b. Archivos referenciados por link de Drive en el Discussion (evidencia
+        # pegada como URL en vez de adjunto nativo de Azure o imagen embebida).
+        for url in self._links_drive_de_comentarios(comentarios):
+            file_id = extraer_id_drive(url)
+            if not file_id:
+                continue  # p.ej. un link a una carpeta: no hay archivo que bajar
+            try:
+                meta = self.drive.obtener_metadata(file_id)
+                ext = _extension_para_drive(meta.get("mimeType", ""), meta.get("name", ""))
+                destino = carpeta / self._nombre_unico(carpeta, base_nombre, ext, usados)
+                ruta_final = self.drive.descargar_archivo(
+                    file_id, destino, mime_type=meta.get("mimeType"))
+                if ruta_final.name != destino.name:
+                    usados.discard(destino.name)
+                    usados.add(ruta_final.name)
+                resumen["attachments"] += 1
+            except Exception as e:
+                resumen["errores"].append(f"link drive {url}: {e}")
 
         # 3. Texto del Discussion como evidencia escrita, en TEXTO PLANO (sin HTML)
         if comentarios:
