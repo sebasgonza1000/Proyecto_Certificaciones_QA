@@ -1,5 +1,13 @@
 #!/bin/bash
-cd "$(dirname "$0")"
+# Resuelve symlinks (ej. el acceso directo del Desktop) para hallar la
+# carpeta real del proyecto, no la del symlink.
+SOURCE="${BASH_SOURCE[0]}"
+while [ -h "$SOURCE" ]; do
+    DIR="$(cd -P "$(dirname "$SOURCE")" >/dev/null 2>&1 && pwd)"
+    SOURCE="$(readlink "$SOURCE")"
+    [[ "$SOURCE" != /* ]] && SOURCE="$DIR/$SOURCE"
+done
+cd "$(cd -P "$(dirname "$SOURCE")" >/dev/null 2>&1 && pwd)"
 
 echo "============================================================"
 echo "           CERTIFICACION QA AUTOMATICA"
