@@ -14,6 +14,7 @@ Probar (lista la carpeta raiz QA):
 """
 
 import os
+import re
 import sys
 import unicodedata
 from pathlib import Path
@@ -23,7 +24,7 @@ from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
-from googleapiclient.http import MediaFileUpload
+from googleapiclient.http import MediaFileUpload, MediaIoBaseDownload
 
 # Scope completo: necesario para VER y escribir en carpetas existentes del Drive
 # corporativo (drive.file solo veria lo que crea la app, no las carpetas QA actuales).
@@ -31,6 +32,40 @@ SCOPES = ["https://www.googleapis.com/auth/drive"]
 
 PROJECT_ROOT = Path(__file__).parent.parent.parent.resolve()
 MIME_FOLDER = "application/vnd.google-apps.folder"
+
+# Reintentos de la API de Google (execute(num_retries=...) aplica backoff
+# exponencial aleatorizado ante 5xx y limites de tasa).
+DRIVE_REINTENTOS = 3
+
+# Archivos nativos de Google (Doc/Sheet/Slide) no se pueden descargar tal cual:
+# hay que EXPORTARLOS a un formato real. Mapea mimeType nativo -> (mimeType de
+# exportacion, extension del archivo resultante).
+GOOGLE_EXPORT = {
+    "application/vnd.google-apps.document": ("application/pdf", ".pdf"),
+    "application/vnd.google-apps.spreadsheet": (
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xlsx"),
+    "application/vnd.google-apps.presentation": ("application/pdf", ".pdf"),
+}
+
+# Patrones de URL de Drive/Docs que pueden traer el ID del archivo.
+_PATRON_ID_RUTA = re.compile(r"/(?:file|document|spreadsheets|presentation)/d/([a-zA-Z0-9_-]{10,})")
+_PATRON_ID_QUERY = re.compile(r"[?&]id=([a-zA-Z0-9_-]{10,})")
+
+
+def extraer_id_drive(url: str):
+    """Extrae el fileId de un link de Google Drive/Docs (cualquier formato usual).
+
+    Soporta: /file/d/ID/view, /document|spreadsheets|presentation/d/ID/...,
+    y ?id=ID (open?id=... o uc?id=...). Devuelve None si no matchea ninguno
+    (p.ej. un link a una carpeta, que no tiene sentido "descargar").
+    """
+    m = _PATRON_ID_RUTA.search(url)
+    if m:
+        return m.group(1)
+    m = _PATRON_ID_QUERY.search(url)
+    if m:
+        return m.group(1)
+    return None
 
 
 def _normalizar(nombre: str) -> str:
@@ -101,7 +136,7 @@ class DriveClient:
             res = self.service.files().list(
                 q=q, spaces="drive", fields="nextPageToken, files(id, name)",
                 supportsAllDrives=True, includeItemsFromAllDrives=True,
-                pageSize=100, pageToken=page_token).execute()
+                pageSize=100, pageToken=page_token).execute(num_retries=DRIVE_REINTENTOS)
             for a in res.get("files", []):
                 if _normalizar(a["name"]) == objetivo:
                     return a["id"]
@@ -119,7 +154,8 @@ class DriveClient:
         if parent_id:
             meta["parents"] = [parent_id]
         carpeta = self.service.files().create(
-            body=meta, fields="id", supportsAllDrives=True).execute()
+            body=meta, fields="id", supportsAllDrives=True
+        ).execute(num_retries=DRIVE_REINTENTOS)
         return carpeta["id"]
 
     def subir_archivo(self, ruta_local, parent_id, nombre=None):
@@ -129,7 +165,7 @@ class DriveClient:
         media = MediaFileUpload(str(ruta_local), resumable=True)
         archivo = self.service.files().create(
             body=meta, media_body=media, fields="id, webViewLink",
-            supportsAllDrives=True).execute()
+            supportsAllDrives=True).execute(num_retries=DRIVE_REINTENTOS)
         return archivo
 
     def enviar_a_papelera(self, file_id):
@@ -147,6 +183,35 @@ class DriveClient:
     def link_carpeta(self, folder_id):
         return f"https://drive.google.com/drive/folders/{folder_id}"
 
+    def obtener_metadata(self, file_id: str) -> dict:
+        """Metadata minima {id, name, mimeType} de un archivo por su ID."""
+        return self.service.files().get(
+            fileId=file_id, fields="id, name, mimeType",
+            supportsAllDrives=True).execute(num_retries=DRIVE_REINTENTOS)
+
+    def descargar_archivo(self, file_id: str, destino: Path, mime_type: str = None) -> Path:
+        """Descarga un archivo de Drive por su ID a `destino`.
+
+        Si es un archivo nativo de Google (Doc/Sheet/Slide) no se puede bajar
+        tal cual: se EXPORTA (PDF o XLSX segun GOOGLE_EXPORT) y `destino` se
+        ajusta con esa extension. Devuelve la ruta final donde quedo escrito.
+        """
+        destino = Path(destino)
+        export = GOOGLE_EXPORT.get(mime_type)
+        if export:
+            export_mime, ext = export
+            destino = destino.with_suffix(ext)
+            request = self.service.files().export_media(fileId=file_id, mimeType=export_mime)
+        else:
+            request = self.service.files().get_media(fileId=file_id, supportsAllDrives=True)
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        with open(destino, "wb") as f:
+            downloader = MediaIoBaseDownload(f, request)
+            done = False
+            while not done:
+                _, done = downloader.next_chunk(num_retries=DRIVE_REINTENTOS)
+        return destino
+
     def listar(self, parent_id, solo_carpetas=False):
         """Lista el contenido de una carpeta."""
         q = f"'{parent_id}' in parents and trashed = false"
@@ -155,7 +220,7 @@ class DriveClient:
         res = self.service.files().list(
             q=q, spaces="drive", fields="files(id, name, mimeType, webViewLink)",
             supportsAllDrives=True, includeItemsFromAllDrives=True,
-            pageSize=100).execute()
+            pageSize=100).execute(num_retries=DRIVE_REINTENTOS)
         return res.get("files", [])
 
 

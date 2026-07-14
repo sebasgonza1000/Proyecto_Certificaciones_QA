@@ -37,8 +37,9 @@ for _p in (PROJECT_ROOT,
 from config_paths import EVIDENCIAS_ROOT, DATA_ROOT, LOG_CERTIFICACION
 from azure_client import AzureDevOpsClient
 from evidencias import EvidenceManager
-from generar_certificacion import generar, filtrar_cerrados
-from subir_evidencias import DriveUploader, escribir_links_en_excel, inyectar_hipervinculos_pdf
+from generar_certificacion import (generar, filtrar_cerrados, analizar_bugs,
+                                   construir_secciones, nombre_carpeta_bug)
+from subir_evidencias import DriveUploader, inyectar_hipervinculos_pdf
 from videos_largos import fusionar_videos_en_staging, comentar_videos_en_azure
 import convertir_a_pdf as cpdf
 
@@ -168,8 +169,8 @@ def certificar(hu_id: str, modo_test: bool = False, log: "_Log" = None,
 
     cli = AzureDevOpsClient()
 
-    # 1. Consultar HU + Test Cases
-    _paso(1, total, "Consultando HU y Test Cases en Azure DevOps...", log)
+    # 1. Consultar HU + Test Cases + analizar bugs vinculados
+    _paso(1, total, "Consultando HU, Test Cases y bugs en Azure DevOps...", log)
     hu = cli.get_hu_completa(hu_id)
     cerrados = filtrar_cerrados(hu["test_cases"])
     log.info(f"  {hu['title'][:55]}")
@@ -179,8 +180,20 @@ def certificar(hu_id: str, modo_test: bool = False, log: "_Log" = None,
         log.error("  ERROR: No hay Test Cases cerrados; no se puede certificar.")
         return {"ok": False, "motivo": "sin_tcs_cerrados", "hu": hu_id}
 
+    info_por_tc, bugs_abiertos = analizar_bugs(cli, cerrados)
+    n_fallidos = sum(1 for v in info_por_tc.values() if v["failed"])
+    log.info(f"  Casos con bug relacionado: {n_fallidos}")
+
+    # Si hay bugs ABIERTOS, la HU no esta lista: no se genera la certificacion.
+    if bugs_abiertos:
+        log.error("\n  ERROR: Hay bugs ABIERTOS (sin cerrar) relacionados. La HU no esta")
+        log.error("         lista para certificar. Bugs pendientes:")
+        for tc_id, b in bugs_abiertos:
+            log.error(f"           - TC {tc_id} -> BUG {b['id']} [{b['estado']}] {b['title'][:50]}")
+        return {"ok": False, "motivo": "bugs_abiertos", "hu": hu_id,
+                "bugs_abiertos": [(t, b["id"]) for t, b in bugs_abiertos]}
+
     hu_drive = dict(hu)
-    hu_drive["test_cases"] = cerrados
     hu_drive["id"] = f"{hu_id}{sufijo}"
     base_local = Path(EVIDENCIAS_ROOT) / f"Evidencias HU{hu_id}"
     up = DriveUploader()
@@ -194,21 +207,39 @@ def certificar(hu_id: str, modo_test: bool = False, log: "_Log" = None,
         links = res["links_por_tc"]
         total_adj = res["total_archivos"]
         total_img = 0
+        # Sin la descarga original no tenemos el conteo real de archivos ni el
+        # texto del Discussion por TC; se aproxima con lo que ya esta en Drive.
+        evidencia_counts = {tc_id: 1 for tc_id in links}
+        comentarios_txt = {}
         if not links:
             log.error("  ERROR: no se encontraron evidencias en Drive para reanudar. "
                       "Corre la certificacion normal (sin --reanudar).")
             return {"ok": False, "motivo": "sin_evidencias_drive", "hu": hu_id}
         log.info(f"  Links recuperados: {len(links)} TC(s), {total_adj} archivos en Drive")
     else:
-        # 2. Descargar evidencias de los TCs cerrados
+        # 2. Descargar evidencias (de cada TC y, en los fallidos, de su bug)
         _paso(2, total, "Descargando evidencias (Attachments + Discussion)...", log)
         em = EvidenceManager(cli)
         total_adj = total_img = 0
+        evidencia_counts = {}
+        comentarios_txt = {}
         for tc in cerrados:
+            tc_id = str(tc["id"])
             r = em.descargar_evidencias_tc(tc["id"], tc["title"], base_local)
             total_adj += r["attachments"]
             total_img += r["imagenes_discussion"]
-            log.info(f"    TC {tc['id']}: {r['attachments']} adj + {r['imagenes_discussion']} img")
+            evidencia_counts[tc_id] = r["attachments"] + r["imagenes_discussion"]
+            comentarios_txt[tc_id] = r.get("comentario_texto", "")
+            detalle = f"    TC {tc['id']}: {r['attachments']} adj + {r['imagenes_discussion']} img"
+            # Evidencia de TODOS los bug(s) del caso fallido, reunida en una sola
+            # carpeta '{tc_id}_BUG' (el primero limpia, los siguientes acumulan).
+            for i, bug in enumerate(info_por_tc[tc_id]["bugs"]):
+                rb = em.descargar_evidencias_tc(
+                    bug["id"], bug["title"], base_local,
+                    nombre_carpeta=nombre_carpeta_bug(tc_id), limpiar=(i == 0))
+                detalle += (f" | BUG {bug['id']}: {rb['attachments']} adj + "
+                            f"{rb['imagenes_discussion']} img")
+            log.info(detalle)
         log.info(f"  Local: {base_local}")
 
         # 2b. Fusionar videos largos del buzon en el staging (si los hay)
@@ -228,17 +259,19 @@ def certificar(hu_id: str, modo_test: bool = False, log: "_Log" = None,
             comentar_videos_en_azure(cli, videos_por_tc, res["links_archivos_por_tc"],
                                      modo_test=modo_test)
 
-    # 4. Generar Excel de certificacion
+    # 4. Generar Excel de certificacion (2 secciones: Resultado + Re ejecucion)
     _paso(4, total, "Generando Excel de certificacion...", log)
-    rgen = generar(hu_id, cli=cli, hu=hu)
+    secciones = construir_secciones(cerrados, info_por_tc, evidencia_counts,
+                                    comentarios_txt, links)
+    rgen = generar(hu_id, cli=cli, hu=hu, cerrados=cerrados, secciones=secciones)
     if not rgen.get("ok"):
         return rgen
     xlsx = Path(rgen["archivo"])
 
-    # 5. Escribir links de Drive en el Excel
-    _paso(5, total, "Escribiendo links de evidencia en el Excel...", log)
-    n_links, urls = escribir_links_en_excel(xlsx, links)
-    log.info(f"  Links escritos: {n_links}")
+    # 5. (los links de evidencia ya se escribieron al generar el Excel)
+    _paso(5, total, "Links de evidencia escritos en el Excel...", log)
+    urls = rgen["urls"]
+    log.info(f"  Links escritos: {len(urls)}")
 
     # 6. Exportar a PDF (con timeout + heartbeat: si Excel se cuelga, no se queda
     #    pegado para siempre; el log avisa cada 15s que sigue corriendo).
@@ -277,6 +310,7 @@ def certificar(hu_id: str, modo_test: bool = False, log: "_Log" = None,
         "modulo": hu["modulo_balu"],
         "tcs_totales": len(hu["test_cases"]),
         "tcs_certificados": len(cerrados),
+        "tcs_con_bug": n_fallidos,
         "evidencias_attachments": total_adj,
         "evidencias_discussion": total_img,
         "carpeta_evidencias_drive": res["hu_folder"],
@@ -292,7 +326,7 @@ def certificar(hu_id: str, modo_test: bool = False, log: "_Log" = None,
     log.info("\n" + "=" * 70)
     log.info(f"   CERTIFICACION HU{hu_id} COMPLETADA")
     log.info("=" * 70)
-    log.info(f"  Test Cases certificados : {len(cerrados)}")
+    log.info(f"  Test Cases certificados : {len(cerrados)} ({n_fallidos} con bug -> re ejecucion)")
     log.info(f"  Evidencias subidas      : {total_adj} adj + {total_img} img")
     log.info(f"  Carpeta evidencias Drive: {res['hu_folder']}")
     log.info(f"  PDF en Drive            : {pdf_link}")

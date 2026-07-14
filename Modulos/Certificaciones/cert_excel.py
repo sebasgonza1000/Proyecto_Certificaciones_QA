@@ -186,19 +186,76 @@ def _escribir_en_celda_o_merge(ws, cell_ref: str, valor):
     celda.value = valor
 
 
-def llenar_certificacion(ruta_excel: Path, hu_data: dict, verbose: bool = True) -> bool:
-    """
-    Llena los campos de la certificacion usando openpyxl.
-    Maneja celdas combinadas y duplicacion de filas de Test Cases.
+TEXTO_LINK_EVIDENCIA = "Ver evidencia"
 
-    hu_data espera las claves: id, iteration_path, modulo_balu, aprobador_qa,
-    y test_cases (lista de dicts con 'id' y 'title').
+
+def _filas_encabezado_id(ws) -> list:
+    """Devuelve las filas donde aparece el encabezado 'ID Caso Prueba' (col C).
+    La primera es la Seccion 2 (Resultado) y la segunda la Seccion 3 (Re ejecucion).
+    """
+    filas = []
+    for r in range(1, ws.max_row + 1):
+        v = ws.cell(row=r, column=3).value
+        if v and "ID Caso Prueba" in str(v):
+            filas.append(r)
+    return filas
+
+
+def _escribir_fila_caso(ws, fila: int, caso: dict, urls_en_orden: list):
+    """Escribe una fila de caso (ID, Nombre, Estado, Evidencia, Observaciones).
+
+    `caso`: {id, title, estado, observaciones, evidencia_link, observacion_link}.
+    Si trae evidencia_link, pone el texto clickable 'Ver evidencia' y agrega la
+    url a urls_en_orden (para inyectarla luego en el PDF, de arriba a abajo).
+    """
+    from openpyxl.styles import Font
+
+    ws.cell(row=fila, column=3).value = caso["id"]      # C: ID
+    ws.cell(row=fila, column=4).value = caso["title"]   # D: Nombre
+    if caso.get("estado"):
+        ws.cell(row=fila, column=5).value = caso["estado"]   # E: Estado
+
+    # F: Evidencia (link clickable). Guardamos tambien el ID del caso para poder
+    # verificar, al inyectar en el PDF, que cada enlace cae en la fila correcta.
+    if caso.get("evidencia_link"):
+        celda = ws.cell(row=fila, column=6)
+        celda.value = TEXTO_LINK_EVIDENCIA
+        celda.hyperlink = caso["evidencia_link"]
+        celda.font = Font(color="0563C1", underline="single")
+        urls_en_orden.append({"id": str(caso["id"]), "url": caso["evidencia_link"]})
+
+    # G (combinada G:I, maestra col 7): Observaciones
+    if caso.get("observaciones") is not None:
+        gcel = ws.cell(row=fila, column=7)
+        gcel.value = caso["observaciones"]
+        if caso.get("observacion_link"):   # link al bug en Azure
+            gcel.hyperlink = caso["observacion_link"]
+            gcel.font = Font(color="0563C1", underline="single")
+
+
+def llenar_certificacion(ruta_excel: Path, hu_data: dict, secciones: dict,
+                         verbose: bool = True):
+    """
+    Llena la certificacion usando openpyxl, en DOS secciones:
+      - Seccion 2 'Resultado de las pruebas' (fila 21): todos los casos.
+      - Seccion 3 'Re ejecucion de pruebas'  (fila 27): solo los casos que
+        fallaron, ya re-ejecutados con exito.
+
+    `hu_data`: id, iteration_path, modulo_balu, aprobador_qa.
+    `secciones`: {'seccion2': [casos...], 'seccion3': [casos...]}.
+    Cada caso: {id, title, estado, observaciones, evidencia_link, observacion_link}.
+
+    Devuelve (ok: bool, urls_en_orden: list). urls_en_orden son los links de
+    evidencia en el orden (arriba->abajo) en que aparecen, para inyectarlos en el PDF.
     """
     import openpyxl
 
     def _log(msg):
         if verbose:
             print(msg)
+
+    seccion2 = secciones.get("seccion2", [])
+    seccion3 = secciones.get("seccion3", [])
 
     try:
         wb = openpyxl.load_workbook(str(ruta_excel))
@@ -215,34 +272,39 @@ def llenar_certificacion(ruta_excel: Path, hu_data: dict, verbose: bool = True) 
 
         hu_texto = f"HU{hu_data['id']} - {hu_data.get('iteration_path', '')}"
         _escribir_en_celda_o_merge(ws, "H12", hu_texto)
-
         _escribir_en_celda_o_merge(ws, "H13", hu_data.get('modulo_balu', ''))
 
-        # -- Test Cases desde la fila plantilla ----------------------------
-        test_cases = hu_data.get('test_cases', [])
-        num_tc = len(test_cases)
-        _log(f"    Procesando {num_tc} Test Cases...")
+        # -- Localizar el inicio de cada seccion ---------------------------
+        encabezados = _filas_encabezado_id(ws)
+        if len(encabezados) < 2:
+            print("  ERROR: no se encontraron las dos secciones (Resultado / Re ejecucion) en la plantilla.")
+            return False, []
+        sec2_inicio = encabezados[0] + 1   # fila plantilla de la Seccion 2 (21)
 
-        if num_tc > 1:
-            _log(f"    Insertando {num_tc - 1} filas adicionales...")
-            insertar_filas_tc(ws, FILA_PLANTILLA, num_tc - 1)
+        # 1) Insertar filas de la Seccion 2 (empuja hacia abajo la Seccion 3)
+        _log(f"    Seccion 2 (Resultado): {len(seccion2)} casos")
+        if len(seccion2) > 1:
+            insertar_filas_tc(ws, sec2_inicio, len(seccion2) - 1)
 
-        for i, tc in enumerate(test_cases):
-            fila = FILA_PLANTILLA + i
-            ws.cell(row=fila, column=3).value = tc['id']     # Columna C (ID)
-            ws.cell(row=fila, column=4).value = tc['title']  # Columna D (Nombre)
-            # Columna E (Estado): solo si el TC trae el dato
-            if tc.get('estado'):
-                ws.cell(row=fila, column=5).value = tc['estado']
-            # Columna G (Observaciones): G esta combinada G:I, su celda maestra es col 7
-            if tc.get('observaciones') is not None:
-                ws.cell(row=fila, column=7).value = tc['observaciones']
+        # 2) Re-localizar la Seccion 3 (ya desplazada) e insertar sus filas
+        encabezados = _filas_encabezado_id(ws)
+        sec3_inicio = encabezados[1] + 1
+        _log(f"    Seccion 3 (Re ejecucion): {len(seccion3)} casos")
+        if len(seccion3) > 1:
+            insertar_filas_tc(ws, sec3_inicio, len(seccion3) - 1)
+
+        # 3) Llenar. El orden de urls debe ser arriba->abajo: primero Seccion 2.
+        urls_en_orden = []
+        for i, caso in enumerate(seccion2):
+            _escribir_fila_caso(ws, sec2_inicio + i, caso, urls_en_orden)
+        for i, caso in enumerate(seccion3):
+            _escribir_fila_caso(ws, sec3_inicio + i, caso, urls_en_orden)
 
         wb.save(str(ruta_excel))
-        return True
+        return True, urls_en_orden
 
     except Exception as e:
         print(f"  ERROR al llenar certificacion: {e}")
         import traceback
         traceback.print_exc()
-        return False
+        return False, []

@@ -23,15 +23,19 @@ import html
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
 
-# Permitir ejecutar como script: agregar raiz al path
+# Permitir ejecutar como script: agregar raiz al path (+ Drive_API, para poder
+# descargar archivos referenciados por link en el Discussion).
 PROJECT_ROOT = Path(__file__).parent.parent.parent.resolve()
-if str(PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(PROJECT_ROOT))
+for _p in (PROJECT_ROOT, PROJECT_ROOT / "Modulos" / "Drive_API"):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
 
 from config_paths import EVIDENCIAS_ROOT
 from azure_client import AzureDevOpsClient
+from drive_client import DriveClient, extraer_id_drive, GOOGLE_EXPORT
 
 _INVALIDOS = r'[<>:"/\\|?*]'
+_DRIVE_LINK_RE = re.compile(r'https?://(?:drive|docs)\.google\.com/[^\s"<>]+', re.IGNORECASE)
 
 
 def limpiar_nombre(nombre: str, max_len: int = 150) -> str:
@@ -39,6 +43,36 @@ def limpiar_nombre(nombre: str, max_len: int = 150) -> str:
     limpio = re.sub(_INVALIDOS, "_", nombre or "")
     limpio = re.sub(r"\s+", " ", limpio).strip().rstrip(".")
     return limpio[:max_len] or "sin_nombre"
+
+
+def html_a_texto(html_str: str) -> str:
+    """Convierte el HTML de un comentario/Discussion de Azure a texto plano legible.
+
+    Quita todas las etiquetas (no queremos codigo HTML), convierte los saltos de
+    linea (<br>, </p>, </div>, <li>) en saltos reales y desescapa entidades.
+    """
+    if not html_str:
+        return ""
+    s = html_str
+
+    # Preservar el URL real de los hipervinculos ANTES de quitar las etiquetas:
+    # si no, '<a href="URL">texto</a>' se convierte solo en "texto" y el link
+    # (p.ej. una evidencia pegada como link de Drive) se pierde por completo.
+    def _preservar_link(m):
+        href, texto = html.unescape(m.group(1)), m.group(2).strip()
+        if not href or href in texto:
+            return texto
+        return f"{texto} ({href})" if texto else href
+    s = re.sub(r'(?is)<a[^>]+href="([^"]*)"[^>]*>(.*?)</a>', _preservar_link, s)
+
+    s = re.sub(r"(?i)<br\s*/?>", "\n", s)
+    s = re.sub(r"(?i)</(p|div|li|tr|h[1-6])>", "\n", s)
+    s = re.sub(r"(?i)<li[^>]*>", "• ", s)   # vinetas
+    s = re.sub(r"<[^>]+>", "", s)                # resto de etiquetas
+    s = html.unescape(s)
+    lineas = [ln.strip() for ln in s.splitlines()]
+    lineas = [ln for ln in lineas if ln]         # descartar lineas vacias
+    return "\n".join(lineas)
 
 
 def _extension_de_url(url: str, default: str = ".png") -> str:
@@ -50,9 +84,28 @@ def _extension_de_url(url: str, default: str = ".png") -> str:
     return default
 
 
+def _extension_para_drive(mime_type: str, nombre: str, default: str = ".bin") -> str:
+    """Extension del archivo que se va a descargar de Drive: si es nativo de
+    Google (Doc/Sheet/Slide) usa la del formato de exportacion (PDF/XLSX);
+    si no, la extension original del nombre en Drive."""
+    export = GOOGLE_EXPORT.get(mime_type)
+    if export:
+        return export[1]
+    return Path(nombre or "").suffix or default
+
+
 class EvidenceManager:
     def __init__(self, client: AzureDevOpsClient = None):
         self.cli = client or AzureDevOpsClient()
+        self._drive = None
+
+    @property
+    def drive(self) -> DriveClient:
+        """DriveClient perezoso: solo se autentica si de verdad hay un link de
+        Drive que descargar (evita pedir OAuth cuando no hace falta)."""
+        if self._drive is None:
+            self._drive = DriveClient()
+        return self._drive
 
     def _imagenes_de_comentarios(self, comentarios) -> list:
         """Extrae URLs de imagenes embebidas en el Discussion.
@@ -76,6 +129,18 @@ class EvidenceManager:
                     vistos.add(src)
         return urls
 
+    def _links_drive_de_comentarios(self, comentarios) -> list:
+        """Extrae los links a drive.google.com / docs.google.com del Discussion
+        (evidencia pegada como enlace en vez de adjunto nativo de Azure)."""
+        urls, vistos = [], set()
+        for c in comentarios:
+            for m in _DRIVE_LINK_RE.finditer(c.get("texto", "")):
+                url = html.unescape(m.group(0).rstrip('.,;:)"\''))
+                if url not in vistos:
+                    vistos.add(url)
+                    urls.append(url)
+        return urls
+
     @staticmethod
     def _nombre_unico(carpeta: Path, base: str, ext: str, usados: set) -> str:
         """Genera un nombre de archivo unico dentro de la carpeta a partir del
@@ -88,20 +153,31 @@ class EvidenceManager:
         usados.add(cand)
         return cand
 
-    def descargar_evidencias_tc(self, tc_id, tc_title, carpeta_hu: Path) -> dict:
+    def descargar_evidencias_tc(self, tc_id, tc_title, carpeta_hu: Path,
+                                nombre_carpeta: str = None,
+                                limpiar: bool = True) -> dict:
         """
-        Descarga toda la evidencia de un Test Case.
+        Descarga toda la evidencia de un work item (Test Case o Bug).
 
         Convencion:
-          - La carpeta del TC se nombra con el ID del caso (ej. '426327').
-          - Cada archivo de evidencia se nombra con el NOMBRE del caso de prueba
-            (CP_HU..._Nombre), agregando _2, _3... si hay varios.
+          - La carpeta se nombra con el ID del caso (ej. '426327'), salvo que se
+            pase `nombre_carpeta` (usado para las carpetas de evidencia de Bug,
+            ej. '466360_BUG466518').
+          - Cada archivo de evidencia se nombra con el NOMBRE del work item,
+            agregando _2, _3... si hay varios.
 
-        La carpeta del TC se limpia al inicio para que una recertificacion no
-        acumule copias duplicadas (_2, _3...) de la misma evidencia.
+        La carpeta se limpia al inicio para que una recertificacion no acumule
+        copias duplicadas (_2, _3...) de la misma evidencia.
+
+        Devuelve, ademas de los conteos, `comentario_texto`: el texto plano
+        (sin HTML) de todos los comentarios del Discussion, para usarlo como
+        Observacion en la certificacion cuando el caso no tiene evidencia.
         """
-        carpeta = Path(carpeta_hu) / limpiar_nombre(str(tc_id))  # carpeta = ID del caso
-        if carpeta.exists():
+        carpeta = Path(carpeta_hu) / limpiar_nombre(nombre_carpeta or str(tc_id))
+        # `limpiar=True` vacia la carpeta (evita duplicados _2, _3 al recertificar).
+        # `limpiar=False` acumula: sirve para juntar la evidencia de VARIOS bugs
+        # de un mismo caso en la misma carpeta '{tc_id}_BUG'.
+        if limpiar and carpeta.exists():
             for f in carpeta.iterdir():
                 if f.is_file():
                     f.unlink()
@@ -110,7 +186,8 @@ class EvidenceManager:
         usados = set()
 
         resumen = {"tc": tc_id, "titulo": tc_title, "attachments": 0,
-                   "imagenes_discussion": 0, "comentarios": 0, "errores": []}
+                   "imagenes_discussion": 0, "comentarios": 0,
+                   "comentario_texto": "", "errores": []}
 
         # 1. Attachments del Test Case
         wi = self.cli.get_work_item(tc_id, expand="relations")
@@ -126,6 +203,7 @@ class EvidenceManager:
         # 2. Discussion: comentarios + imagenes embebidas
         comentarios = self.cli.get_comments(tc_id)
         resumen["comentarios"] = len(comentarios)
+        resumen["comentario_texto"] = self._texto_comentarios(comentarios)
         imgs = self._imagenes_de_comentarios(comentarios)
         for url in imgs:
             destino = carpeta / self._nombre_unico(
@@ -136,22 +214,55 @@ class EvidenceManager:
             except Exception as e:
                 resumen["errores"].append(f"img discussion: {e}")
 
-        # 3. Texto del Discussion como evidencia escrita (con el nombre del caso)
+        # 2b. Archivos referenciados por link de Drive en el Discussion (evidencia
+        # pegada como URL en vez de adjunto nativo de Azure o imagen embebida).
+        for url in self._links_drive_de_comentarios(comentarios):
+            file_id = extraer_id_drive(url)
+            if not file_id:
+                continue  # p.ej. un link a una carpeta: no hay archivo que bajar
+            try:
+                meta = self.drive.obtener_metadata(file_id)
+                ext = _extension_para_drive(meta.get("mimeType", ""), meta.get("name", ""))
+                destino = carpeta / self._nombre_unico(carpeta, base_nombre, ext, usados)
+                ruta_final = self.drive.descargar_archivo(
+                    file_id, destino, mime_type=meta.get("mimeType"))
+                if ruta_final.name != destino.name:
+                    usados.discard(destino.name)
+                    usados.add(ruta_final.name)
+                resumen["attachments"] += 1
+            except Exception as e:
+                resumen["errores"].append(f"link drive {url}: {e}")
+
+        # 3. Texto del Discussion como evidencia escrita, en TEXTO PLANO (sin HTML)
         if comentarios:
             self._guardar_discussion(carpeta, base_nombre, tc_id, tc_title, comentarios)
 
         return resumen
 
     @staticmethod
-    def _guardar_discussion(carpeta: Path, base_nombre, tc_id, tc_title, comentarios):
-        partes = [f"<h2>{html.escape(str(tc_title))} (TC {tc_id})</h2>"]
+    def _texto_comentarios(comentarios) -> str:
+        """Une el texto plano (sin HTML) de todos los comentarios del Discussion."""
+        partes = []
         for c in comentarios:
-            partes.append(
-                f"<hr><p><b>{html.escape(c.get('autor',''))}</b> "
-                f"&mdash; {html.escape(c.get('fecha',''))}</p>{c.get('texto','')}")
-        (carpeta / f"{base_nombre}_discussion.html").write_text(
-            "<html><meta charset='utf-8'><body>" + "".join(partes) + "</body></html>",
-            encoding="utf-8")
+            txt = html_a_texto(c.get("texto", ""))
+            if txt:
+                partes.append(txt)
+        return "\n".join(partes).strip()
+
+    @staticmethod
+    def _guardar_discussion(carpeta: Path, base_nombre, tc_id, tc_title, comentarios):
+        """Guarda el Discussion como TEXTO PLANO legible (.txt), no HTML."""
+        lineas = [f"{tc_title} (ID {tc_id})", "=" * 60, ""]
+        for c in comentarios:
+            autor = c.get("autor", "")
+            fecha = c.get("fecha", "")
+            texto = html_a_texto(c.get("texto", ""))
+            lineas.append(f"- {autor}  ({fecha})")
+            if texto:
+                lineas.append(texto)
+            lineas.append("")
+        (carpeta / f"{base_nombre}_discussion.txt").write_text(
+            "\n".join(lineas), encoding="utf-8")
 
     def descargar_evidencias_hu(self, hu_id, base_dir: Path = None) -> dict:
         """Descarga la evidencia de todos los Test Cases de una HU."""

@@ -16,15 +16,32 @@ Self-test:
 """
 
 import os
+import time
 import base64
 from pathlib import Path
 
 import requests
 from dotenv import load_dotenv
 
+# Reintentos ante fallos transitorios de red / HTTP (429, 5xx)
+REINTENTOS = 3
+BACKOFF_BASE = 1.5            # espera = BACKOFF_BASE ** intento (1.5s, 2.25s, ...)
+HTTP_TRANSITORIOS = (429, 500, 502, 503, 504)
+
 # Relacion que vincula una HU con sus Test Cases en Azure DevOps
 REL_TEST_CASE = "Microsoft.VSTS.Common.TestedBy-Forward"
 REL_ATTACHMENT = "AttachedFile"
+
+# Estados en los que un Bug se considera RESUELTO/ARREGLADO (el caso se pudo
+# re-ejecutar con exito). Cualquier otro estado = bug ABIERTO -> la HU no esta
+# lista para certificar. Ajustable segun el workflow de Azure del equipo.
+ESTADOS_BUG_CERRADO = ("cerrado", "closed", "done")
+
+
+def bug_cerrado(estado: str) -> bool:
+    """True si el estado del bug indica que ya fue resuelto/cerrado."""
+    e = (estado or "").lower()
+    return any(k in e for k in ESTADOS_BUG_CERRADO)
 
 # Mapeo modulo Balu -> carpeta (mismo criterio que cert_excel)
 def carpeta_modulo(modulo_balu: str) -> str:
@@ -74,10 +91,33 @@ class AzureDevOpsClient:
     # ------------------------------------------------------------------
     # HTTP helper
     # ------------------------------------------------------------------
+    def _con_reintentos(self, hacer_peticion, descripcion):
+        """Ejecuta una peticion HTTP reintentando ante errores transitorios
+        (timeouts, cortes de red, HTTP 429/5xx) con backoff exponencial.
+
+        `hacer_peticion` es un callable sin argumentos que devuelve un Response.
+        """
+        for intento in range(1, REINTENTOS + 1):
+            try:
+                r = hacer_peticion()
+            except requests.exceptions.RequestException as e:
+                if intento < REINTENTOS:
+                    time.sleep(BACKOFF_BASE ** intento)
+                    continue
+                raise AzureDevOpsError(
+                    f"Error de red tras {REINTENTOS} intentos ({descripcion}): {e}")
+            if r.status_code in HTTP_TRANSITORIOS and intento < REINTENTOS:
+                time.sleep(BACKOFF_BASE ** intento)
+                continue
+            return r
+        return r
+
     def _get(self, url, params=None, stream=False):
         params = dict(params or {})
         params.setdefault("api-version", self.api_version)
-        r = self.session.get(url, params=params, timeout=60, stream=stream)
+        r = self._con_reintentos(
+            lambda: self.session.get(url, params=params, timeout=60, stream=stream),
+            f"GET {url}")
         if r.status_code in (401, 203):
             raise AzureDevOpsError(
                 "Autenticacion fallida (PAT invalido/expirado o sin permisos).")
@@ -90,7 +130,10 @@ class AzureDevOpsClient:
         tenga permiso de escritura sobre work items."""
         params = dict(params or {})
         params.setdefault("api-version", self.api_version)
-        r = self.session.request(method, url, params=params, json=json_body, timeout=60)
+        r = self._con_reintentos(
+            lambda: self.session.request(method, url, params=params,
+                                         json=json_body, timeout=60),
+            f"{method} {url}")
         if r.status_code in (401, 203):
             raise AzureDevOpsError(
                 "Autenticacion fallida o el PAT no tiene permiso de ESCRITURA "
@@ -157,6 +200,45 @@ class AzureDevOpsClient:
         # Ordenar por id para estabilidad
         resultado.sort(key=lambda t: int(t["id"]))
         return resultado
+
+    def web_url(self, wid) -> str:
+        """URL de la pagina web (editor) de un work item, para enlazar el bug."""
+        from urllib.parse import quote
+        return f"{self.base}/{quote(self.project)}/_workitems/edit/{wid}"
+
+    def get_bugs_de_tc(self, tc_work_item) -> list:
+        """Devuelve los Bugs vinculados a un Test Case por CUALQUIER relacion
+        (Related, Parent/Child, etc.). No depende del nombre del bug.
+
+        Cada bug: {id, title, estado, cerrado(bool), web_url}.
+        """
+        ids = []
+        for r in tc_work_item.get("relations", []):
+            url = r.get("url", "")
+            # Solo relaciones a otros work items (excluye attachments, etc.)
+            if "/_apis/wit/workitems/" in url.lower():
+                try:
+                    ids.append(int(url.rstrip("/").split("/")[-1]))
+                except ValueError:
+                    pass
+        if not ids:
+            return []
+        items = self.get_work_items_batch(ids, fields=[
+            "System.Id", "System.WorkItemType", "System.State", "System.Title"])
+        bugs = []
+        for it in items:
+            f = it.get("fields", {})
+            if f.get("System.WorkItemType") == "Bug":
+                estado = f.get("System.State", "")
+                bugs.append({
+                    "id": str(it.get("id")),
+                    "title": f.get("System.Title", ""),
+                    "estado": estado,
+                    "cerrado": bug_cerrado(estado),
+                    "web_url": self.web_url(it.get("id")),
+                })
+        bugs.sort(key=lambda b: int(b["id"]))
+        return bugs
 
     def get_attachments(self, work_item) -> list:
         """Lista de attachments {name, url} del work item."""

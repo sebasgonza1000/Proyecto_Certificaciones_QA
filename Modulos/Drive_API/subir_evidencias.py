@@ -68,32 +68,34 @@ class DriveUploader:
     # ------------------------------------------------------------------
     def subir_evidencias_hu(self, hu, base_local: Path) -> dict:
         """
-        Sube las evidencias locales de cada Test Case.
-        `hu` es el dict de AzureClient.get_hu_completa (usa id, modulo_balu, test_cases).
+        Sube TODAS las subcarpetas de evidencia de la HU (una por Test Case y,
+        cuando aplica, una por Bug: '{tc_id}_BUG{bug_id}').
+
+        `hu` es el dict de AzureClient.get_hu_completa (usa id, modulo_balu).
         `base_local` es la carpeta 'Evidencias HU{id}' generada por EvidenceManager.
 
-        Devuelve la url de la carpeta de HU, {tc_id: url_carpeta_cp} y, por TC,
-        el link directo de cada archivo subido {tc_id: {nombre_archivo: url}}
-        (este ultimo se usa para enlazar el video largo en el Discussion de Azure).
+        Devuelve la url de la carpeta de HU, {nombre_carpeta: url_carpeta} y, por
+        carpeta, el link directo de cada archivo subido {nombre_carpeta: {archivo: url}}
+        (esto ultimo se usa para enlazar el video largo en el Discussion de Azure;
+        las carpetas de TC siguen nombradas con el id del caso, asi que sigue
+        funcionando igual).
         """
         base_local = Path(base_local)
         hu_folder_id = self.carpeta_evidencias_hu(hu["modulo_balu"], hu["id"])
         print(f"  Carpeta HU en Drive: {self.d.link_carpeta(hu_folder_id)}")
 
-        links_por_tc = {}
-        links_archivos_por_tc = {}
-        from evidencias import limpiar_nombre  # reutiliza el sanitizador
+        links_por_carpeta = {}
+        links_archivos_por_carpeta = {}
 
-        for tc in hu["test_cases"]:
-            # La carpeta local y la de Drive se nombran con el ID del caso
-            carpeta_local = base_local / limpiar_nombre(str(tc["id"]))
-            if not carpeta_local.is_dir():
-                continue
+        carpetas = sorted([d for d in base_local.iterdir() if d.is_dir()],
+                          key=lambda p: p.name)
+        for carpeta_local in carpetas:
+            nombre = carpeta_local.name
             archivos = [f for f in carpeta_local.iterdir() if f.is_file()]
             if not archivos:
                 continue
 
-            cp_id = self.d.crear_carpeta(str(tc["id"]), hu_folder_id)
+            cp_id = self.d.crear_carpeta(nombre, hu_folder_id)
             # Archivos ya presentes en la carpeta de Drive (para no duplicar al
             # recertificar: Drive no reemplaza por nombre, crea una copia nueva).
             existentes = {f["name"]: f for f in self.d.listar(cp_id)}
@@ -110,15 +112,19 @@ class DriveUploader:
                 info = self.d.subir_archivo(archivo, cp_id)
                 archivos_links[archivo.name] = info.get("webViewLink")
                 n_subidos += 1
-            links_por_tc[str(tc["id"])] = self.d.link_carpeta(cp_id)
-            links_archivos_por_tc[str(tc["id"])] = archivos_links
-            print(f"    TC {tc['id']}: {n_subidos} subidos"
+            links_por_carpeta[nombre] = self.d.link_carpeta(cp_id)
+            links_archivos_por_carpeta[nombre] = archivos_links
+            print(f"    {nombre}: {n_subidos} subidos"
                   + (f", {n_omitidos} ya existian" if n_omitidos else "")
                   + f" -> {self.d.link_carpeta(cp_id)}")
 
         return {"hu_folder": self.d.link_carpeta(hu_folder_id),
-                "links_por_tc": links_por_tc,
-                "links_archivos_por_tc": links_archivos_por_tc}
+                "links_por_carpeta": links_por_carpeta,
+                "links_archivos_por_carpeta": links_archivos_por_carpeta,
+                # Alias de compatibilidad (videos largos usan estos nombres;
+                # las carpetas de TC estan nombradas con el id del caso):
+                "links_por_tc": links_por_carpeta,
+                "links_archivos_por_tc": links_archivos_por_carpeta}
 
     def links_evidencias_hu(self, hu) -> dict:
         """Recupera los links de Drive de la evidencia YA subida, sin re-subir.
@@ -200,13 +206,26 @@ def escribir_links_en_excel(ruta_excel, links_por_tc: dict, texto=TEXTO_LINK):
     return len(urls_en_orden), urls_en_orden
 
 
+import re as _re
+
+_ID_CASO = _re.compile(r"^\d{4,8}$")   # los IDs de caso son numeros de 4-8 digitos
+
+
 def inyectar_hipervinculos_pdf(ruta_pdf, urls_en_orden, texto=TEXTO_LINK) -> int:
     """
     Inyecta enlaces clickables en el PDF sobre el texto 'Ver evidencia'.
 
     Necesario porque Excel (ExportAsFixedFormat) NO exporta los hipervinculos de
     celda al PDF en esta version. Se localiza el texto con pdfplumber y se agrega
-    una anotacion /Link con pypdf, en el mismo orden (arriba->abajo) que urls_en_orden.
+    una anotacion /Link con pypdf.
+
+    `urls_en_orden` es una lista de {"id": <id_caso>, "url": <link>} en el mismo
+    orden (arriba->abajo) en que aparecen las filas en el Excel.
+
+    BLINDAJE (F1): por cada region 'Ver evidencia' se detecta el ID del caso en
+    esa misma fila del PDF y se verifica que coincida con el ID esperado. Si algo
+    no cuadra (conteo distinto o ID que no coincide), NO se inyecta ese enlace y
+    se avisa: preferimos un enlace faltante y visible antes que uno equivocado.
     """
     if not urls_en_orden:
         return 0
@@ -216,9 +235,16 @@ def inyectar_hipervinculos_pdf(ruta_pdf, urls_en_orden, texto=TEXTO_LINK) -> int
     from pypdf import PdfReader, PdfWriter
     from pypdf.annotations import Link
 
+    # Compatibilidad: aceptar tanto [{"id","url"}] como una lista de urls sueltas.
+    esperados = []
+    for item in urls_en_orden:
+        if isinstance(item, dict):
+            esperados.append((str(item.get("id", "")), item["url"]))
+        else:
+            esperados.append((None, item))
+
     palabras = texto.split()
-    ultima = palabras[-1]
-    primera = palabras[0]
+    ultima, primera = palabras[-1], palabras[0]
 
     regiones = []
     with pdfplumber.open(str(ruta_pdf)) as pdf:
@@ -232,22 +258,44 @@ def inyectar_hipervinculos_pdf(ruta_pdf, urls_en_orden, texto=TEXTO_LINK) -> int
                     x0 = ini["x0"] if ini else w["x0"]
                     top = min(w["top"], ini["top"]) if ini else w["top"]
                     bottom = max(w["bottom"], ini["bottom"]) if ini else w["bottom"]
-                    regiones.append((pnum, x0, w["x1"], top, bottom, page.height))
+                    # ID del caso en la misma fila: token numerico mas a la izquierda.
+                    fila_ids = [v for v in words
+                                if abs(v["top"] - fila_top) < 4 and _ID_CASO.match(v["text"])]
+                    fila_ids.sort(key=lambda v: v["x0"])
+                    id_fila = fila_ids[0]["text"] if fila_ids else None
+                    regiones.append({"pnum": pnum, "x0": x0, "x1": w["x1"],
+                                     "top": top, "bottom": bottom, "H": page.height,
+                                     "id": id_fila})
 
-    regiones.sort(key=lambda r: (r[0], r[3]))  # pagina, luego de arriba a abajo
+    regiones.sort(key=lambda r: (r["pnum"], r["top"]))  # pagina, luego arriba->abajo
+
+    if len(regiones) != len(esperados):
+        print(f"  [AVISO] El PDF tiene {len(regiones)} celdas 'Ver evidencia' pero se "
+              f"esperaban {len(esperados)} enlaces. Se enlazan solo las filas cuyo "
+              f"ID coincide (para no enlazar evidencia equivocada).")
 
     reader = PdfReader(str(ruta_pdf))
     writer = PdfWriter()
     writer.append(reader)
 
-    inyectados = 0
-    for (pnum, x0, x1, top, bottom, H), url in zip(regiones, urls_en_orden):
-        rect = (x0 - 2, H - bottom - 2, x1 + 2, H - top + 2)
-        writer.add_annotation(page_number=pnum, annotation=Link(rect=rect, url=url))
+    inyectados = omitidos = 0
+    for reg, (id_esp, url) in zip(regiones, esperados):
+        # Verificacion de seguridad: el ID de la fila del PDF debe coincidir con
+        # el ID esperado. Si el PDF no expuso el ID, se acepta el orden.
+        if id_esp and reg["id"] and reg["id"] != id_esp:
+            print(f"  [AVISO] Fila con ID {reg['id']} no coincide con el esperado "
+                  f"{id_esp}; se omite ese enlace por seguridad.")
+            omitidos += 1
+            continue
+        rect = (reg["x0"] - 2, reg["H"] - reg["bottom"] - 2,
+                reg["x1"] + 2, reg["H"] - reg["top"] + 2)
+        writer.add_annotation(page_number=reg["pnum"], annotation=Link(rect=rect, url=url))
         inyectados += 1
 
     tmp = str(ruta_pdf) + ".tmp"
     with open(tmp, "wb") as f:
         writer.write(f)
     os.replace(tmp, str(ruta_pdf))
+    if omitidos:
+        print(f"  [AVISO] {omitidos} enlace(s) omitido(s) por no poder verificar la fila.")
     return inyectados
