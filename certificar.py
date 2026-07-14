@@ -242,11 +242,16 @@ def certificar(hu_id: str, modo_test: bool = False, log: "_Log" = None,
             log.info(detalle)
         log.info(f"  Local: {base_local}")
 
-        # 2b. Fusionar videos largos del buzon en el staging (si los hay)
-        videos_por_tc = fusionar_videos_en_staging(hu_id, base_local, cerrados)
-        if videos_por_tc:
-            log.info(f"  Videos largos del buzon: {sum(len(v) for v in videos_por_tc.values())} "
-                     f"en {len(videos_por_tc)} TC(s)")
+        # 2b. Fusionar videos largos del buzon en el staging (TC o Bug, si los hay)
+        videos_por_tc, videos_por_bug = fusionar_videos_en_staging(
+            hu_id, base_local, cerrados, info_por_tc)
+        if videos_por_tc or videos_por_bug:
+            n_tc = sum(len(v) for v in videos_por_tc.values())
+            n_bug = sum(len(v["nombres"]) for v in videos_por_bug.values())
+            msg = f"  Videos largos del buzon: {n_tc} en {len(videos_por_tc)} TC(s)"
+            if videos_por_bug:
+                msg += f" + {n_bug} en {len(videos_por_bug)} bug(s)"
+            log.info(msg)
 
         # 3. Subir evidencias a Drive
         _paso(3, total, "Subiendo evidencias a Google Drive...", log)
@@ -254,10 +259,10 @@ def certificar(hu_id: str, modo_test: bool = False, log: "_Log" = None,
         links = res["links_por_tc"]
 
         # 3b. Publicar en Azure el link de Drive de cada video largo (Discussion)
-        if videos_por_tc:
+        if videos_por_tc or videos_por_bug:
             log.info("  Publicando links de video en el Discussion de Azure...")
-            comentar_videos_en_azure(cli, videos_por_tc, res["links_archivos_por_tc"],
-                                     modo_test=modo_test)
+            comentar_videos_en_azure(cli, videos_por_tc, videos_por_bug,
+                                     res["links_archivos_por_tc"], modo_test=modo_test)
 
     # 4. Generar Excel de certificacion (2 secciones: Resultado + Re ejecucion)
     _paso(4, total, "Generando Excel de certificacion...", log)

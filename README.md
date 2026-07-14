@@ -159,29 +159,35 @@ que solo pide el ID de la HU.
 ## 7. Evidencia pesada / videos largos que no caben en Azure
 
 Azure DevOps rechaza adjuntar archivos que superan cierto tamaño (típicamente
-videos largos o muchas evidencias). Para esos casos hay un **buzón local**: dejas
-ahí el archivo y la herramienta lo sube a Drive con el resto de la evidencia y
-publica su enlace en el Test Case.
+videos largos o muchas evidencias). Para esos casos hay un **buzón local único**
+(el mismo para Test Cases y para Bugs): dejas ahí el archivo y la herramienta lo
+sube a Drive con el resto de la evidencia y publica su enlace en Azure.
 
-**1. Deja el archivo en el buzón**, organizado por HU y por ID de Test Case:
+**1. Deja el archivo en el buzón**, organizado por HU y por **ID** — de un Test
+Case o de un Bug vinculado a alguno de los TCs de la HU (no hay carpeta "BUG"
+aparte: el ID de la subcarpeta es lo único que distingue de cuál se trata):
 ```
 EntregaCerts/Videos_Largos/HU{id_HU}/{id_TC}/<archivo>
+EntregaCerts/Videos_Largos/HU{id_HU}/{id_Bug}/<archivo>
 ```
-Ejemplo: `EntregaCerts/Videos_Largos/HU371765/466358/demo_caso.mp4`
+Ejemplos: `EntregaCerts/Videos_Largos/HU371765/466358/demo_caso.mp4` (TC) o
+`EntregaCerts/Videos_Largos/HU371765/466518/demo_bug.mp4` (Bug).
 
 > La carpeta `Videos_Largos` se crea sola. Acepta **cualquier** tipo de archivo
 > (video, imagen, PDF…). Para ver qué hay en el buzón de una HU:
 > `py Modulos/Azure_API/videos_largos.py 371765`
 
 **2. Corre la certificación normal.** La herramienta:
-- Copia el archivo al paquete de evidencia del caso y lo **sube a Google Drive**
-  (queda dentro del enlace "Ver evidencia" del Excel/PDF).
-- Publica un **comentario en el Discussion** del Test Case en Azure con el enlace
-  clickable en Drive.
+- Copia el archivo al paquete de evidencia correspondiente y lo **sube a Google
+  Drive**: si es de un TC, a su carpeta (queda dentro del enlace "Ver evidencia"
+  del Excel/PDF); si es de un Bug, a la carpeta de evidencia de ese bug
+  (`{TC_id}_BUG`, la misma donde ya cae lo descargado de Azure).
+- Publica un **comentario en el Discussion** del Test Case o del Bug en Azure
+  (según corresponda) con el enlace clickable en Drive.
 
 **Notas:**
-- Si dejas un archivo para un TC que **no** está cerrado / no se certifica, se
-  omite con un aviso.
+- Si dejas un archivo con un ID que **no** corresponde a un TC cerrado ni a un
+  Bug vinculado de la HU, se omite con un aviso.
 - El comentario en Azure es una **escritura** y requiere PAT con permiso *Work
   Items (Read & Write)*. Si el PAT es de solo lectura, la certificación termina
   bien y solo ese paso muestra un aviso.
@@ -223,8 +229,8 @@ Proyecto_Certificaciones_QA/                  <- código
 EntregaCerts/                                 <- datos (carpeta hermana, externa)
 |-- Certificaciones/{AyN|RyC|Transversal}/Certificacion_QA_{HU}.xlsx + .pdf
 |-- Evidencias/Evidencias HU{HU}/{TC_id}/...            <- evidencia del caso
-|                              /{TC_id}_BUG{bug_id}/... <- evidencia del bug (casos fallidos)
-|-- Videos_Largos/HU{HU}/{TC_id}/<archivo>              <- buzón de evidencia pesada (entrada manual)
+|                              /{TC_id}_BUG/...         <- evidencia de TODOS los bugs del caso (fallidos)
+|-- Videos_Largos/HU{HU}/{TC_id o Bug_id}/<archivo>     <- buzón de evidencia pesada (entrada manual)
 +-- trazabilidad_certificaciones.jsonl
 ```
 
@@ -241,13 +247,14 @@ EntregaCerts/                                 <- datos (carpeta hermana, externa
 
 ### Evidencias
 - Carpeta de cada Test Case = el **ID** del caso (ej. `466358`).
-- Carpeta de evidencia de bug = `{TC_id}_BUG{bug_id}` (ej. `466360_BUG466518`).
+- Carpeta de evidencia de bug = `{TC_id}_BUG` (ej. `466360_BUG`), reúne la
+  evidencia de **todos** los bugs vinculados a ese caso.
 - El Discussion se guarda como **texto plano** (`..._discussion.txt`), sin HTML.
 
 ### Estructura en Google Drive
 ```
 {Módulo}/Documentos de Certificacion/
-   |-- Evidencias/Evidencias HU{HU}/{TC_id | TC_id_BUG_...}/<evidencias>
+   |-- Evidencias/Evidencias HU{HU}/{TC_id | TC_id_BUG}/<evidencias>
    +-- Certificaciones/Certificacion_QA_HU{HU}.pdf
 ```
 Mapeo de módulo (`Custom.ModuloBalu`) → carpeta de Drive:
