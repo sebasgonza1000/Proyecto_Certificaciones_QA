@@ -15,6 +15,7 @@ Convencion estandarizada (los nombres historicos eran inconsistentes):
 """
 
 import sys
+import unicodedata
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).parent.parent.parent.resolve()
@@ -32,9 +33,17 @@ def carpeta_drive_modulo(modulo_balu: str) -> str:
         return "Afiliaciones y Novedades"
     return "Transversales"
 
-DOCS_CERT = "Documentos de Certificacion"
+DOCS_CERT = "Documentos de Certificación"
 SUBCARPETA_EVIDENCIAS = "Evidencias"
 SUBCARPETA_CERTS = "Certificaciones"
+
+
+def _normalizar(nombre: str) -> str:
+    """minusculas y sin tildes, para comparar nombres de carpeta sin que un
+    acento faltante (p.ej. 'Certificacion' vs 'Certificación') cree una
+    carpeta duplicada en Drive."""
+    sin_tildes = unicodedata.normalize("NFKD", nombre).encode("ascii", "ignore").decode()
+    return sin_tildes.strip().lower()
 
 
 class DriveUploader:
@@ -52,6 +61,13 @@ class DriveUploader:
         return fid
 
     def _docs_id(self, modulo_id: str) -> str:
+        # Busqueda tolerante a tildes: en Drive coexisten "Documentos de
+        # Certificacion" y "Documentos de Certificación" segun el modulo; una
+        # comparacion exacta por nombre crea una carpeta duplicada.
+        objetivo = _normalizar(DOCS_CERT)
+        for carpeta in self.d.listar(modulo_id, solo_carpetas=True):
+            if _normalizar(carpeta["name"]) == objetivo:
+                return carpeta["id"]
         return self.d.crear_carpeta(DOCS_CERT, modulo_id)
 
     def carpeta_evidencias_hu(self, modulo_balu: str, hu_id) -> str:
