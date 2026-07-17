@@ -1,3 +1,4 @@
+
 # Copilot instructions for Proyecto_Certificaciones_QA
 
 - This repo is a Python automation tool that turns an Azure DevOps HU into a QA certification PDF with evidence uploaded to Google Drive.
