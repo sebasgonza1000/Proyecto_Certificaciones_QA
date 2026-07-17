@@ -207,9 +207,7 @@ def certificar(hu_id: str, modo_test: bool = False, log: "_Log" = None,
         links = res["links_por_tc"]
         total_adj = res["total_archivos"]
         total_img = 0
-        # Sin la descarga original no tenemos el conteo real de archivos ni el
-        # texto del Discussion por TC; se aproxima con lo que ya esta en Drive.
-        evidencia_counts = {tc_id: 1 for tc_id in links}
+        # Sin la descarga original no tenemos el texto del Discussion por TC.
         comentarios_txt = {}
         if not links:
             log.error("  ERROR: no se encontraron evidencias en Drive para reanudar. "
@@ -221,14 +219,12 @@ def certificar(hu_id: str, modo_test: bool = False, log: "_Log" = None,
         _paso(2, total, "Descargando evidencias (Attachments + Discussion)...", log)
         em = EvidenceManager(cli)
         total_adj = total_img = 0
-        evidencia_counts = {}
         comentarios_txt = {}
         for tc in cerrados:
             tc_id = str(tc["id"])
             r = em.descargar_evidencias_tc(tc["id"], tc["title"], base_local)
             total_adj += r["attachments"]
             total_img += r["imagenes_discussion"]
-            evidencia_counts[tc_id] = r["attachments"] + r["imagenes_discussion"]
             comentarios_txt[tc_id] = r.get("comentario_texto", "")
             detalle = f"    TC {tc['id']}: {r['attachments']} adj + {r['imagenes_discussion']} img"
             # Evidencia de TODOS los bug(s) del caso fallido, reunida en una sola
@@ -266,8 +262,7 @@ def certificar(hu_id: str, modo_test: bool = False, log: "_Log" = None,
 
     # 4. Generar Excel de certificacion (2 secciones: Resultado + Re ejecucion)
     _paso(4, total, "Generando Excel de certificacion...", log)
-    secciones = construir_secciones(cerrados, info_por_tc, evidencia_counts,
-                                    comentarios_txt, links)
+    secciones = construir_secciones(cerrados, info_por_tc, comentarios_txt, links)
     rgen = generar(hu_id, cli=cli, hu=hu, cerrados=cerrados, secciones=secciones)
     if not rgen.get("ok"):
         return rgen

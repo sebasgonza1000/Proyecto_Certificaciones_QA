@@ -147,8 +147,10 @@ class DriveUploader:
 
         Sirve para REANUDAR la certificacion cuando las evidencias ya estan en
         Drive pero falto generar/subir el PDF. Resuelve la carpeta 'Evidencias
-        HU{id}', y para cada Test Case con una subcarpeta (nombrada con el id del
-        caso) que contenga archivos, devuelve el link de esa carpeta.
+        HU{id}' y devuelve el link de cada subcarpeta con archivos: tanto las de
+        Test Case (nombradas con el id del caso) como las de Bug ('{tc_id}_BUG'),
+        para que la certificacion regenerada tenga la misma evidencia (incluida
+        la de los casos fallidos) que una corrida normal.
 
         Devuelve {hu_folder, links_por_tc, total_archivos}.
         """
@@ -157,17 +159,14 @@ class DriveUploader:
 
         links_por_tc = {}
         total_archivos = 0
-        for tc in hu["test_cases"]:
-            info = subcarpetas.get(str(tc["id"]))
-            if not info:
-                continue
+        for nombre, info in subcarpetas.items():
             archivos = [a for a in self.d.listar(info["id"])
                         if a.get("mimeType") != "application/vnd.google-apps.folder"]
             if not archivos:
                 continue
-            links_por_tc[str(tc["id"])] = self.d.link_carpeta(info["id"])
+            links_por_tc[nombre] = self.d.link_carpeta(info["id"])
             total_archivos += len(archivos)
-            print(f"    TC {tc['id']}: {len(archivos)} archivos en Drive -> "
+            print(f"    {nombre}: {len(archivos)} archivos en Drive -> "
                   f"{self.d.link_carpeta(info['id'])}")
 
         return {"hu_folder": self.d.link_carpeta(hu_folder_id),

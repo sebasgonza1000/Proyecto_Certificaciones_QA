@@ -65,11 +65,9 @@ def analizar_bugs(cli: AzureDevOpsClient, cerrados: list) -> tuple:
 
 
 def construir_secciones(cerrados: list, info_por_tc: dict,
-                        evidencia_counts: dict, comentarios_txt: dict,
-                        links_por_carpeta: dict) -> dict:
+                        comentarios_txt: dict, links_por_carpeta: dict) -> dict:
     """Arma las filas de la Seccion 2 (Resultado) y Seccion 3 (Re ejecucion).
 
-    - evidencia_counts[tc_id] = # de archivos de evidencia del caso.
     - comentarios_txt[tc_id]  = texto plano del Discussion del caso.
     - links_por_carpeta[nombre_carpeta] = url de la carpeta de Drive.
     """
@@ -99,7 +97,12 @@ def construir_secciones(cerrados: list, info_por_tc: dict,
             })
         else:
             # ---- PASO: fila en Seccion 2 ----
-            tiene_evidencia = evidencia_counts.get(tc_id, 0) > 0
+            # link_tc ya refleja el contenido FINAL de la carpeta en Drive (incluye
+            # los videos largos fusionados en el staging antes de subir), asi que
+            # es la senal correcta de "tiene evidencia" -- un conteo de adjuntos
+            # tomado antes de esa fusion se queda en 0 para TCs cuya unica
+            # evidencia es un video del buzon.
+            tiene_evidencia = link_tc is not None
             if tiene_evidencia:
                 obs = OBS_DEFECTO
                 evid = link_tc
@@ -140,7 +143,7 @@ def generar(hu_id, cli: AzureDevOpsClient = None, hu: dict = None,
         # Sin analisis de bugs/evidencia: todos como 'Paso' sin links.
         secciones = construir_secciones(
             cerrados, {tc["id"]: {"bugs": [], "failed": False} for tc in cerrados},
-            {}, {}, {})
+            {}, {})
 
     # El sprint de la certificacion es el de los Test Cases (mas especifico que
     # el de la HU, p.ej. '368 - GAL\\Sprint 50').
