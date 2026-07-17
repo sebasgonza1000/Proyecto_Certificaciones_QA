@@ -108,20 +108,18 @@ class EvidenceManager:
         return self._drive
 
     def _imagenes_de_comentarios(self, comentarios) -> list:
-        """Extrae URLs de imagenes embebidas en el Discussion.
+        """Extrae las URLs de imagenes embebidas en el Discussion.
 
-        Azure puede devolverlas como HTML (<img src="...">) o como Markdown
-        (![image.png](.../_apis/wit/attachments/...)).
+        Azure guarda las imagenes pegadas como <img src="..."> (editor de rich
+        text) o como Markdown ![alt](url) (editor en modo Markdown); hay que
+        soportar ambos formatos o se pierde la evidencia de esos comentarios.
         """
         urls = []
         vistos = set()
         for c in comentarios:
             texto = c.get("texto", "")
-
-            candidatos = []
-            candidatos.extend(re.findall(r'<img[^>]+src=["\']([^"\']+)["\']', texto))
-            candidatos.extend(re.findall(r'!\[[^\]]*\]\(([^)]+)\)', texto))
-
+            candidatos = re.findall(r'<img[^>]+src=["\']([^"\']+)["\']', texto)
+            candidatos += re.findall(r'!\[[^\]]*\]\(([^)\s]+)', texto)
             for src in candidatos:
                 src = html.unescape(src)
                 if "/_apis/wit/attachments/" in src and src not in vistos:
