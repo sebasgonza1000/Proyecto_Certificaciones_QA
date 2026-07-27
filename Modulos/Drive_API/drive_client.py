@@ -20,6 +20,7 @@ import unicodedata
 from pathlib import Path
 
 from dotenv import load_dotenv
+from google.auth.exceptions import RefreshError
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
@@ -91,15 +92,28 @@ class DriveClient:
     # ------------------------------------------------------------------
     # Autenticacion
     # ------------------------------------------------------------------
-    def _credenciales(self):
+    def _credenciales(self, forzar_login=False):
+        """Devuelve credenciales validas de Drive.
+
+        Si el token guardado caduco intenta refrescarlo. En modo Testing de
+        Google el refresh token muere cada ~7 dias ('invalid_grant'); en ese
+        caso NO sirve de nada reintentar: hay que reautorizar desde cero, asi
+        que se cae al flujo de navegador en vez de reventar con un stacktrace.
+        `forzar_login=True` ignora el token existente (lo usa el CLI 'login').
+        """
         creds = None
-        if self.token_file.exists():
+        if self.token_file.exists() and not forzar_login:
             creds = Credentials.from_authorized_user_file(str(self.token_file), SCOPES)
         if creds and creds.valid:
             return creds
         if creds and creds.expired and creds.refresh_token:
-            creds.refresh(Request())
+            try:
+                creds.refresh(Request())
+            except RefreshError:
+                creds = None  # token revocado -> reautorizar abajo
         else:
+            creds = None
+        if creds is None:
             if not self.cred_file.exists():
                 raise DriveError(
                     f"No existe el archivo de credenciales OAuth:\n  {self.cred_file}\n"
@@ -232,7 +246,9 @@ def main():
     cli = DriveClient()
 
     if accion == "login":
-        cli._credenciales()
+        # Siempre desde cero: si el token viejo esta revocado no se puede
+        # reutilizar, y reautorizar es justo lo que pide este comando.
+        cli._credenciales(forzar_login=True)
         print("\n[OK] Autorizacion completada. Token guardado en token_drive.json")
         return
 
