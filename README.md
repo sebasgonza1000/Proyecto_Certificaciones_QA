@@ -132,15 +132,51 @@ cp .env.example .env      # en Windows: Copy-Item .env.example .env
 1. En [Google Cloud Console](https://console.cloud.google.com): habilita **Google Drive API**.
 2. Crea un **OAuth Client ID** tipo **App de escritorio** y descarga el JSON.
 3. Guárdalo como `credentials_drive.json` en la raíz del proyecto.
-4. Autoriza (abre el navegador la primera vez): `py Modulos/Drive_API/drive_client.py login`
-5. Verifica: `py Modulos/Drive_API/drive_client.py test`
+4. **Publica la app** (antes de autorizar) en [Pantalla de consentimiento OAuth](https://console.cloud.google.com/auth/audience):
+   botón **PUBLICAR APLICACIÓN** → estado **En producción**.
+5. Autoriza (abre el navegador): `py Modulos/Drive_API/drive_client.py login`
+6. Verifica: `py Modulos/Drive_API/drive_client.py test`
+
+> **El paso 4 va antes del 5, no es opcional.** Mientras la app está en estado
+> *Testing*, Google caduca el refresh token **cada ~7 días** y toca repetir el
+> `login`. En *En producción* esa caducidad desaparece. Y como la caducidad queda
+> fijada al emitir el token, publicar **después** no rescata a los tokens ya
+> emitidos: si te pasa, corre `login` otra vez.
+>
+> Publicar **no** es lo mismo que *verificar*: la app sigue sin verificar, así que
+> al autorizar verás la pantalla "Google no ha verificado esta aplicación" →
+> **Configuración avanzada** → **Ir a `<proyecto>` (no seguro)**. Es esperado.
+>
+> La opción "Interno" (mejor aún: sin caducidad y sin pantalla de app no
+> verificada) solo aparece si el proyecto vive en una organización de Google
+> Workspace. Con una cuenta personal solo tendrás "Externo".
 
 > **Truco útil si tu empresa bloquea crear proyectos en Google Cloud:** crea el
 > proyecto y el OAuth Client ID con una **cuenta personal**, y al autorizar
 > (`login`) inicia sesión con la **cuenta corporativa** (la que tiene acceso a la
 > unidad compartida de QA). La app la crea tu cuenta personal, pero quien sube es
-> la corporativa. En modo *Testing* el token puede caducar ~cada 7 días; si falla
-> la subida, vuelve a correr `login`.
+> la corporativa. Ojo con no mezclarlas: la consola de Google Cloud se administra
+> con la **personal** (es la dueña del proyecto) y el `login` se hace con la
+> **corporativa**.
+
+### 5.4 Instalar en otro PC
+El `git pull` trae **solo código**. Estos archivos están en `.gitignore` y hay que
+ponerlos a mano en cada equipo:
+
+| Archivo | Cómo se consigue |
+|---------|------------------|
+| `.env` | Copiar de `.env.example` y rellenar (§5.1) |
+| `credentials_drive.json` | Copiar por un canal seguro desde otro PC, o re-descargar de Google Cloud. **Nunca subirlo al repo.** |
+| `token_drive.json` | Se genera solo con `drive_client.py login` |
+
+Cada equipo hace su propio `login` y tiene su propio token; no se copian entre PCs.
+En cambio, **publicar la app (§5.3 paso 4) se hace una sola vez por proyecto de
+Google Cloud** y aplica a todos los equipos que usen esas credenciales. Si otro PC
+usa un proyecto de Google Cloud distinto, hay que publicar ese también.
+
+> Clona dentro de una carpeta contenedora: `EntregaCerts` (los datos) se crea
+> automáticamente como **hermana** de la carpeta del proyecto, un nivel arriba
+> (ver §4 y `config_paths.py`).
 
 ---
 
@@ -284,7 +320,7 @@ Mapeo de módulo (`Custom.ModuloBalu`) → carpeta de Drive:
 |----------|----------|
 | `Autenticacion fallida` (Azure) | PAT inválido/expirado o sin scopes. Regenera el PAT. |
 | `No existe el archivo de credenciales OAuth` | Falta `credentials_drive.json` en la raíz. |
-| Drive pide login de nuevo | Token de modo *Testing* caducó (~7 días): vuelve a `drive_client.py login`. |
+| `invalid_grant: Token has been expired or revoked` | El refresh token murió. Corre `drive_client.py login`. Si se repite cada ~7 días, la app sigue en modo *Testing*: publícala (§5.3 paso 4). |
 | El PDF no genera | Cierra Excel si está abierto, o instala LibreOffice. |
 | `Hay bugs ABIERTOS` | La HU tiene bugs sin cerrar. Ciérralos en Azure y vuelve a correr. |
 | No hay Test Cases cerrados | La HU no tiene casos en estado cerrado; no se certifica. |

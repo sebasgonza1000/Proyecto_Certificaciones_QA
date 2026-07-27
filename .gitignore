@@ -47,4 +47,6 @@ credenciales*.json
 service_account*.json
 # Google OAuth (client secret y token de usuario)
 credentials_drive.json
-token_drive.json
+# Comodin: cubre token_drive.json y variantes como token_drive.revocado.json
+# (los tokens revocados siguen llevando el client_secret dentro).
+token_drive*.json
