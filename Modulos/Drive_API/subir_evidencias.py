@@ -238,9 +238,17 @@ def inyectar_hipervinculos_pdf(ruta_pdf, urls_en_orden, texto=TEXTO_LINK) -> int
     orden (arriba->abajo) en que aparecen las filas en el Excel.
 
     BLINDAJE (F1): por cada region 'Ver evidencia' se detecta el ID del caso en
-    esa misma fila del PDF y se verifica que coincida con el ID esperado. Si algo
-    no cuadra (conteo distinto o ID que no coincide), NO se inyecta ese enlace y
-    se avisa: preferimos un enlace faltante y visible antes que uno equivocado.
+    esa misma fila del PDF y se enlaza la url de ESE id. Si no hay url para el id
+    de la fila, NO se inyecta ese enlace y se avisa: preferimos un enlace faltante
+    y visible antes que uno equivocado.
+
+    El emparejamiento es POR ID, no por posicion. Emparejar por posicion (zip)
+    fallaba cuando el PDF no exponia el mismo numero de celdas que urls habia:
+    el desfase arrancaba en la primera fila y se omitian TODOS los enlaces. Pasaba
+    con las HU con muchos bugs, porque el mismo id aparece en la seccion Resultado
+    y otra vez en Re ejecucion (HU434575: 31 urls, 26 celdas, 0 inyectados).
+    Cuando un id se repite, sus urls se consumen en orden (FIFO), que es el mismo
+    en que se escribieron las filas del Excel.
     """
     if not urls_en_orden:
         return 0
@@ -293,19 +301,47 @@ def inyectar_hipervinculos_pdf(ruta_pdf, urls_en_orden, texto=TEXTO_LINK) -> int
     writer = PdfWriter()
     writer.append(reader)
 
+    # Una cola de urls por cada id de caso: si un id se repite (aparece en la
+    # seccion Resultado y otra vez en Re ejecucion), sus urls se consumen en el
+    # mismo orden en que se escribieron las filas del Excel.
+    from collections import defaultdict, deque
+    hay_ids = any(id_esp for id_esp, _ in esperados)
+    pendientes = defaultdict(deque)
+    for id_esp, url in esperados:
+        pendientes[id_esp].append(url)
+
+    def _siguiente_url(reg):
+        """URL que corresponde a esta fila, o None si no se puede determinar."""
+        if not hay_ids:
+            # Compatibilidad: lista de urls sueltas -> se respeta el orden.
+            cola = pendientes[None]
+            return cola.popleft() if cola else None
+        if not reg["id"]:
+            print("  [AVISO] No se pudo leer el ID de una fila 'Ver evidencia'; "
+                  "se omite ese enlace por seguridad.")
+            return None
+        cola = pendientes.get(reg["id"])
+        if not cola:
+            print(f"  [AVISO] La fila con ID {reg['id']} no tiene evidencia pendiente "
+                  f"para ese caso; se omite ese enlace por seguridad.")
+            return None
+        return cola.popleft()
+
     inyectados = omitidos = 0
-    for reg, (id_esp, url) in zip(regiones, esperados):
-        # Verificacion de seguridad: el ID de la fila del PDF debe coincidir con
-        # el ID esperado. Si el PDF no expuso el ID, se acepta el orden.
-        if id_esp and reg["id"] and reg["id"] != id_esp:
-            print(f"  [AVISO] Fila con ID {reg['id']} no coincide con el esperado "
-                  f"{id_esp}; se omite ese enlace por seguridad.")
+    for reg in regiones:
+        url = _siguiente_url(reg)
+        if url is None:
             omitidos += 1
             continue
         rect = (reg["x0"] - 2, reg["H"] - reg["bottom"] - 2,
                 reg["x1"] + 2, reg["H"] - reg["top"] + 2)
         writer.add_annotation(page_number=reg["pnum"], annotation=Link(rect=rect, url=url))
         inyectados += 1
+
+    sobrantes = sum(len(c) for c in pendientes.values())
+    if sobrantes:
+        print(f"  [AVISO] {sobrantes} evidencia(s) del Excel sin celda 'Ver evidencia' "
+              f"localizable en el PDF; ese enlace no quedo clickable.")
 
     tmp = str(ruta_pdf) + ".tmp"
     with open(tmp, "wb") as f:
