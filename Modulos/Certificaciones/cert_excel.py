@@ -233,6 +233,72 @@ def _escribir_fila_caso(ws, fila: int, caso: dict, urls_en_orden: list):
             gcel.font = Font(color="0563C1", underline="single")
 
 
+# ---------------------------------------------------------------------------
+# Configuracion de impresion
+# ---------------------------------------------------------------------------
+
+def _ultima_fila_con_contenido(ws, max_col: int = None) -> int:
+    """Ultima fila con algo escrito, buscando de abajo hacia arriba.
+
+    La plantilla arrastra cientos de filas vacias en su 'used range' (653 filas
+    cuando el contenido real termina en la 29). Si no se acota el area de
+    impresion, esas filas se vuelven paginas en blanco al final del PDF.
+    """
+    max_col = max_col or ws.max_column
+    for fila in range(ws.max_row, 0, -1):
+        for col in range(1, max_col + 1):
+            valor = ws.cell(row=fila, column=col).value
+            if valor is not None and str(valor).strip():
+                return fila
+    return 1
+
+
+def configurar_impresion(ws) -> int:
+    """Deja la configuracion de impresion DENTRO del .xlsx.
+
+    Sin esto, cada motor de conversion produce un PDF distinto:
+
+      - Excel COM (Windows) reescribe estos mismos ajustes en tiempo de
+        ejecucion -- ver convertir_a_pdf._convertir_con_excel_com() -- asi que
+        el PDF sale bien aunque el archivo venga mal configurado.
+      - LibreOffice headless (Mac/Linux y el pipeline de Azure) NO admite estos
+        ajustes por linea de comandos: respeta lo que traiga el archivo. Y la
+        plantilla viene en horizontal, con escala fija del 65%, margenes anchos
+        y sin centrar, de modo que el PDF salia desalineado y desbordado.
+
+    Fijandolos en el propio archivo, ambos motores producen el mismo resultado
+    y el .xlsx tambien queda bien para quien lo abra o lo imprima a mano.
+
+    Devuelve la ultima fila incluida en el area de impresion.
+    """
+    from openpyxl.utils import get_column_letter
+    from openpyxl.worksheet.page import PageMargins
+    from openpyxl.worksheet.properties import PageSetupProperties
+
+    ws.page_setup.orientation = "portrait"
+    ws.page_setup.paperSize = ws.PAPERSIZE_LETTER
+
+    # OJO: en OOXML 'scale' y 'fitToPage' son excluyentes. La plantilla trae
+    # scale=65 fijo; si no se anula, fitToWidth se ignora EN SILENCIO y la
+    # certificacion se sigue desbordando a medida que crecen los Test Cases.
+    ws.page_setup.scale = None
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 0
+    ws.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
+
+    ws.page_margins = PageMargins(left=0.25, right=0.25, top=0.5, bottom=0.5)
+    ws.print_options.horizontalCentered = True
+    ws.print_options.verticalCentered = False
+    ws.print_options.gridLines = False
+
+    # El area llega hasta la ultima fila con contenido, NO hasta el ultimo caso:
+    # debajo de la Seccion 3 la plantilla trae el bloque "CONCLUSION DE
+    # ACEPTACION DEL DESARROLLO", que se perderia si se cortara antes.
+    ultima_fila = _ultima_fila_con_contenido(ws)
+    ws.print_area = f"A1:{get_column_letter(ws.max_column)}{ultima_fila}"
+    return ultima_fila
+
+
 def llenar_certificacion(ruta_excel: Path, hu_data: dict, secciones: dict,
                          verbose: bool = True):
     """
@@ -299,6 +365,12 @@ def llenar_certificacion(ruta_excel: Path, hu_data: dict, secciones: dict,
             _escribir_fila_caso(ws, sec2_inicio + i, caso, urls_en_orden)
         for i, caso in enumerate(seccion3):
             _escribir_fila_caso(ws, sec3_inicio + i, caso, urls_en_orden)
+
+        # 4) Configuracion de impresion, para que el PDF salga igual con Excel
+        #    COM (Windows) y con LibreOffice (Mac/Linux y el pipeline de Azure).
+        ultima_fila = configurar_impresion(ws)
+        _log(f"    Impresion: vertical, ajustado a 1 pagina de ancho, "
+             f"area A1:{ultima_fila}")
 
         wb.save(str(ruta_excel))
         return True, urls_en_orden

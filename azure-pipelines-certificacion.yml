@@ -1,0 +1,238 @@
+# ============================================================================
+# Certificacion QA automatica - pipeline on-demand
+# ============================================================================
+# Ejecuta `certificar.py` con el ID de la HU que se ingresa manualmente al dar
+# "Run pipeline". No tiene trigger: solo corre cuando alguien lo lanza.
+#
+# REQUISITOS PREVIOS (una sola vez, en Azure DevOps)
+# --------------------------------------------------
+# 1) Variable Group  "certificaciones-qa"  (Pipelines > Library):
+#      AZURE_DEVOPS_PAT          [SECRETO]  PAT con Work Items = Read & Write
+#                                           y Test Management = Read, sobre el
+#                                           proyecto '368 - GAL'.
+#      DRIVE_QA_ROOT_FOLDER_ID              ID de la carpeta raiz de QA en Drive.
+#    -> En el Variable Group, pestana Pipeline permissions, autorizar este pipeline.
+#
+# 2) Secure Files  (Pipelines > Library > Secure files):
+#      credentials_drive.json    OAuth client (Desktop app) de Google Cloud.
+#      token_drive.json          Token YA autorizado. Se genera en un PC con
+#                                navegador:  py Modulos/Drive_API/drive_client.py login
+#    -> En cada Secure File, Pipeline permissions, autorizar este pipeline.
+#
+#    IMPORTANTE: la app de Google DEBE estar PUBLICADA ("En produccion"). En modo
+#    Testing el refresh token muere cada ~7 dias y el pipeline empezara a fallar
+#    en el preflight hasta que se regenere el token a mano.
+#
+# LIMITACION CONOCIDA
+# -------------------
+# El buzon de evidencia pesada (EntregaCerts/Videos_Largos) es una carpeta local
+# del PC del QA: en el agente no existe, asi que esa evidencia NO se sube en las
+# corridas por pipeline. Las HU que la necesiten se certifican desde el PC.
+# ============================================================================
+
+name: "Certificacion QA - HU${{ parameters.huId }} ($(Build.BuildId))"
+
+parameters:
+  - name: huId
+    displayName: 'ID de la Historia de Usuario (solo numeros, ej: 371765)'
+    type: string
+    default: ''
+
+  - name: reanudar
+    displayName: 'Reanudar (las evidencias ya estan en Drive; solo regenera Excel y PDF)'
+    type: boolean
+    default: false
+
+trigger: none
+pr: none
+
+pool:
+  vmImage: 'ubuntu-latest'
+
+variables:
+  - group: certificaciones-qa
+  - name: AZURE_DEVOPS_ORG
+    value: 'Linktic'
+  - name: AZURE_DEVOPS_PROJECT
+    value: '368 - GAL'
+  - name: AZURE_DEVOPS_API_VERSION
+    value: '7.1'
+  - name: PYTHON_VERSION
+    value: '3.11'
+  # EntregaCerts se crea como hermana de la carpeta de codigo (ver config_paths.py):
+  # PROJECT_ROOT = Build.SourcesDirectory  ->  DATA_ROOT = Agent.BuildDirectory/EntregaCerts
+  - name: DATA_ROOT
+    value: '$(Agent.BuildDirectory)/EntregaCerts'
+
+jobs:
+  - job: Certificar
+    displayName: 'Certificar HU'
+    timeoutInMinutes: 60
+
+    steps:
+      - checkout: self
+        fetchDepth: 1
+        displayName: 'Checkout del repositorio'
+
+      # ---------------------------------------------------------------------
+      # El ID viaja por env, no interpolado en el script: un parametro escrito
+      # a mano no debe poder inyectar comandos en el shell del agente.
+      # ---------------------------------------------------------------------
+      - script: |
+          set -euo pipefail
+          if ! printf '%s' "$HU_ID" | grep -Eq '^[0-9]{4,10}$'; then
+            echo "##vso[task.logissue type=error]El ID de la HU debe ser numerico (4-10 digitos). Recibido: '$HU_ID'"
+            exit 1
+          fi
+          echo "HU a certificar: $HU_ID"
+        env:
+          HU_ID: ${{ parameters.huId }}
+        displayName: 'Validar parametro huId'
+
+      - task: UsePythonVersion@0
+        inputs:
+          versionSpec: '$(PYTHON_VERSION)'
+          addToPath: true
+        displayName: 'Python $(PYTHON_VERSION)'
+
+      - task: Cache@2
+        inputs:
+          key: 'pip | "$(Agent.OS)" | requirements.txt'
+          restoreKeys: |
+            pip | "$(Agent.OS)"
+          path: $(Pipeline.Workspace)/.pipcache
+        displayName: 'Cache de pip'
+
+      - script: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          # pywin32 trae el marcador  ; sys_platform == "win32"  -> se omite en Linux.
+          pip install --cache-dir "$(Pipeline.Workspace)/.pipcache" -r requirements.txt
+        displayName: 'Instalar dependencias Python'
+
+      # ---------------------------------------------------------------------
+      # Sin Excel en el agente, convertir_a_pdf.py cae al motor LibreOffice
+      # headless. El runner de Ubuntu no lo trae, hay que instalarlo.
+      # ---------------------------------------------------------------------
+      - script: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends libreoffice-calc
+          soffice --version
+        displayName: 'Instalar LibreOffice (motor de conversion a PDF)'
+
+      - task: DownloadSecureFile@1
+        name: credsDrive
+        inputs:
+          secureFile: 'credentials_drive.json'
+        displayName: 'Descargar credentials_drive.json'
+
+      - task: DownloadSecureFile@1
+        name: tokenDrive
+        inputs:
+          secureFile: 'token_drive.json'
+        displayName: 'Descargar token_drive.json'
+
+      # ---------------------------------------------------------------------
+      # PREFLIGHT de Drive. Sin esto, un token revocado hace que DriveClient
+      # caiga en InstalledAppFlow.run_local_server() y el job se quede colgado
+      # esperando un navegador que no existe, hasta agotar el timeout.
+      # Aqui se refresca el token de forma explicita: si no sirve, se falla en
+      # segundos y con un mensaje claro.
+      # ---------------------------------------------------------------------
+      - script: |
+          set -euo pipefail
+          python - <<'PY'
+          import sys
+          from pathlib import Path
+          from google.oauth2.credentials import Credentials
+          from google.auth.transport.requests import Request
+
+          import os
+          SCOPES = ["https://www.googleapis.com/auth/drive"]
+          tok = Path(os.environ["DRIVE_TOKEN_FILE"])
+
+          try:
+              creds = Credentials.from_authorized_user_file(str(tok), SCOPES)
+              if not creds.valid:
+                  creds.refresh(Request())
+              tok.write_text(creds.to_json(), encoding="utf-8")
+          except Exception as e:
+              print(f"##vso[task.logissue type=error]El token de Google Drive no es "
+                    f"utilizable: {e}")
+              print("##vso[task.logissue type=error]Regeneralo en un PC con navegador "
+                    "(py Modulos/Drive_API/drive_client.py login) y vuelve a subir "
+                    "token_drive.json como Secure File. Verifica tambien que la app "
+                    "de Google este PUBLICADA (En produccion), no en modo Testing.")
+              sys.exit(1)
+          print("[OK] Token de Drive valido.")
+          PY
+        env:
+          DRIVE_TOKEN_FILE: $(tokenDrive.secureFilePath)
+        displayName: 'Preflight: validar token de Google Drive'
+
+      # OJO: no se usa probar_conexion.py como preflight porque exige que exista
+      # un archivo .env fisico y aborta si no esta. El self-test de azure_client
+      # valida lo mismo (PAT + lectura de la HU + Test Cases vinculados) leyendo
+      # solo variables de entorno.
+      - script: |
+          set -euo pipefail
+          python -u Modulos/Azure_API/azure_client.py "$HU_ID"
+        env:
+          HU_ID: ${{ parameters.huId }}
+          AZURE_DEVOPS_ORG: $(AZURE_DEVOPS_ORG)
+          AZURE_DEVOPS_PROJECT: $(AZURE_DEVOPS_PROJECT)
+          AZURE_DEVOPS_PAT: $(AZURE_DEVOPS_PAT)
+          AZURE_DEVOPS_API_VERSION: $(AZURE_DEVOPS_API_VERSION)
+        displayName: 'Preflight: validar PAT y acceso a la HU'
+
+      # ---------------------------------------------------------------------
+      # Ejecucion real. certificar.py ya devuelve exit code 0/1, asi que el
+      # resultado del pipeline refleja el de la certificacion:
+      #   - bugs abiertos          -> exit 1 (la HU no esta lista)
+      #   - sin Test Cases cerrados-> exit 1
+      #   - error de PDF           -> exit 1
+      # ---------------------------------------------------------------------
+      - script: |
+          set -euo pipefail
+          ARGS=("$HU_ID")
+          if [ "${REANUDAR,,}" = "true" ]; then ARGS+=("--reanudar"); fi
+          echo "Ejecutando: python -u certificar.py ${ARGS[*]}"
+          python -u certificar.py "${ARGS[@]}"
+        env:
+          HU_ID: ${{ parameters.huId }}
+          REANUDAR: ${{ parameters.reanudar }}
+          AZURE_DEVOPS_ORG: $(AZURE_DEVOPS_ORG)
+          AZURE_DEVOPS_PROJECT: $(AZURE_DEVOPS_PROJECT)
+          AZURE_DEVOPS_PAT: $(AZURE_DEVOPS_PAT)
+          AZURE_DEVOPS_API_VERSION: $(AZURE_DEVOPS_API_VERSION)
+          DRIVE_QA_ROOT_FOLDER_ID: $(DRIVE_QA_ROOT_FOLDER_ID)
+          DRIVE_CREDENTIALS_FILE: $(credsDrive.secureFilePath)
+          DRIVE_TOKEN_FILE: $(tokenDrive.secureFilePath)
+        displayName: 'Certificar HU'
+
+      # ---------------------------------------------------------------------
+      # El agente es efimero: el xlsx, el PDF y el log de trazabilidad se
+      # pierden al terminar. El entregable real ya quedo en Drive, pero se
+      # publican como artefacto para poder auditar la corrida despues.
+      # ---------------------------------------------------------------------
+      - script: |
+          set -euo pipefail
+          mkdir -p "$(Build.ArtifactStagingDirectory)/salida"
+          for origen in \
+            "$(DATA_ROOT)/Certificaciones" \
+            "$(DATA_ROOT)/trazabilidad_certificaciones.jsonl" \
+            "$(Build.SourcesDirectory)/Logs"
+          do
+            [ -e "$origen" ] && cp -r "$origen" "$(Build.ArtifactStagingDirectory)/salida/" || true
+          done
+          find "$(Build.ArtifactStagingDirectory)/salida" -type f | sed 's/^/  /'
+        condition: always()
+        displayName: 'Recolectar Excel, PDF y logs'
+
+      - task: PublishBuildArtifacts@1
+        inputs:
+          PathtoPublish: '$(Build.ArtifactStagingDirectory)/salida'
+          ArtifactName: 'certificacion-HU${{ parameters.huId }}'
+        condition: always()
+        displayName: 'Publicar artefactos'
